@@ -19,3 +19,10 @@ h1 {
 p {
   margin: 0;
 }
+a {
+  display: inline-block;
+  margin-top: 1rem;
+  padding: 0.75rem 0;
+  color: #0b7a45;
+  font-weight: 600;
+}
