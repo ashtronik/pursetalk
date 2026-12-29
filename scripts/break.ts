@@ -9,7 +9,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const PLAN = "server/engine/plan.ts", REQUEST = "server/engine/request.ts", STORE = "server/db/store.ts", OPEN = "server/db/open.ts", STEPS = "server/db/migrations.ts", BACKUP = "server/db/backup.ts", MONEY = "shared/money.ts", DAYS = "shared/days.ts";
+const PLAN = "server/engine/plan.ts", REQUEST = "server/engine/request.ts", STORE = "server/db/store.ts", OPEN = "server/db/open.ts", STEPS = "server/db/migrations.ts", BACKUP = "server/db/backup.ts", HTTP = "server/connectors/http.ts", VOICE = "server/connectors/deepgram.ts", LOCK = "server/connectors/lock.ts", QUEUE = "server/connectors/queue.ts", NOTE = "server/ai/note.ts", CHAIN = "server/ai/chain.ts", TALK = "server/ai/talk.ts", APP = "server/app.ts", PEOPLE = "server/people.ts", PICTURES = "server/routes/pictures.ts", MONEY = "shared/money.ts", DAYS = "shared/days.ts";
 
 /** What is switched off, in which file, the exact code, and what replaces it. */
 const RULES: [string, string, string, string][] = [
@@ -52,13 +52,14 @@ const RULES: [string, string, string, string][] = [
   ["want: taking needs to fit", REQUEST, "now.fits ?", "true ?"],
   ["store: the same tap counts once", STORE, "      if (before) {", "      if (before && !key) {"],
   ["store: a key can't be used for something else", STORE, "if (!print.equals(before[\"what\"] as Uint8Array))", "if (false)"],
-  ["store: rows belong to one person, reading", STORE, "SELECT * FROM requests WHERE user_id = :me AND id = ?", "SELECT * FROM requests WHERE (user_id = :me OR 1) AND id = ?"],
+  ["store: rows belong to one person, reading", STORE, 'const found = this.row("SELECT * FROM requests WHERE user_id = :me AND id', 'const found = this.row("SELECT * FROM requests WHERE (user_id = :me OR 1) AND id'],
+  ["store: rows belong to one person, a want", STORE, 'this.found(this.row("SELECT * FROM requests WHERE user_id = :me AND', 'this.found(this.row("SELECT * FROM requests WHERE (user_id = :me OR 1) AND'],
   ["store: rows belong to one person, changing", STORE, "SELECT id FROM ${table} WHERE user_id = :me AND id = ? AND deleted_at IS NULL", "SELECT id FROM ${table} WHERE (user_id = :me OR 1) AND id = ? AND deleted_at IS NULL"],
   ["store: rows belong to one person, putting back", STORE, "SELECT id FROM ${table} WHERE user_id = :me AND id = ?`, id) ?? undefined);\n      this.run", "SELECT id FROM ${table} WHERE (user_id = :me OR 1) AND id = ?`, id) ?? undefined);\n      this.run"],
   ["store: whole amounts only", STORE, "!Number.isSafeInteger(value) || ", ""],
   ["store: no entries in the future", STORE, "|| day > m.today", ""],
-  ["store: savings stop at what is free", STORE, "amount > free(this.plan()) || ", ""],
-  ["store: savings can't be taken twice", STORE, "|| -amount > g.aside", ""],
+  ["store: savings stop at what is free", STORE, "const most = amount > 0 ? free(this.plan()) : g.aside;", "const most = amount > 0 ? Infinity : g.aside;"],
+  ["store: savings can't be taken twice", STORE, "const most = amount > 0 ? free(this.plan()) : g.aside;", "const most = amount > 0 ? free(this.plan()) : Infinity;"],
   ["store: a part can't be more than is left", STORE, "part > plan.left || ", ""],
   ["store: one wait at a time", STORE, 'if (this.waiting()) throw new Refused("one-wait");', ""],
   ["store: a new want closes the old one", STORE, "SET status = 'dropped', decided_at = ? WHERE user_id = :me AND status = 'open'", "SET status = 'dropped', decided_at = ? WHERE user_id = :me AND status = 'none'"],
@@ -72,7 +73,7 @@ const RULES: [string, string, string, string][] = [
   ["store: a trip only adds the difference", STORE, "currency, 0) - t.spent;", "currency, 0);"],
   ["store: kept money is counted by month", STORE, '&& localDay(r.decidedAt!, zone).startsWith(month)', ""],
   ["store: the demo waits 20 seconds", STORE, "user.demo && user.waitMinutes ? DEMO_WAIT : ", ""],
-  ["store: the note is all or nothing", OPEN, '    if (db.isTransaction) db.exec("ROLLBACK");\n', '    if (db.isTransaction) db.exec("COMMIT");\n'],
+  ["store: the note is all or nothing", OPEN, "if (db.isTransaction) db.exec(undo);", 'if (db.isTransaction) db.exec("COMMIT");'],
   ["store: the lock is taken first", OPEN, "BEGIN IMMEDIATE", "BEGIN DEFERRED"],
   ["file: damage is noticed", OPEN, 'if (health !== "ok")', "if (false)"],
   ["file: an older program refuses newer data", OPEN, "if (at > steps.length)", "if (false)"],
@@ -80,11 +81,91 @@ const RULES: [string, string, string, string][] = [
   ["file: links between people are refused", OPEN, "PRAGMA foreign_keys = ON", "PRAGMA foreign_keys = OFF"],
   ["file: history can't be changed", STEPS, "${table}_no_change BEFORE UPDATE ON ${table} BEGIN", "${table}_no_change BEFORE UPDATE ON ${table} WHEN 0 BEGIN"],
   ["file: history can't be deleted", STEPS, "WHERE id = OLD.user_id) IS NOT 1", "WHERE id = OLD.user_id) IS 5"],
-  ["backup: old copies go when a person leaves", BACKUP, "      for (const f of readdirSync(this.dir)) rmSync(join(this.dir, f), { force: true });\n", ""],
+  ["backup: old copies go when a person leaves", BACKUP, "      if (this.dir !== null) for (const f of readdirSync(this.dir)) rmSync(join(this.dir, f), { force: true });\n", ""],
   ["backup: the log is emptied when a person leaves", BACKUP, '      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");\n', ""],
   ["backup: only the newest are kept", BACKUP, "slice(0, -KEEP)", "slice(0, 0)"],
   ["backup: only the app can read them", BACKUP, "    chmodSync(draft, 0o600);\n", "    chmodSync(draft, 0o644);\n"],
   ["backup: copies wait for a deletion", BACKUP, "this.line.then(work)", "work()"],
+  ["services: a refusal isn't asked again", HTTP, '(e.kind !== "busy" && e.kind !== "offline")', "false"],
+  ["services: a time limit for the whole answer", HTTP, "{ ...init, signal }", "init"],
+  ["services: an answer that is too large", HTTP, "if (size > most)", "if (false)"],
+  ["services: faults keep private words out", HTTP, "super(`${service}: ${kind}", "super(`${body}${service}: ${kind}"],
+  ["voice: a clip that lost its end", VOICE, "bytes.length / SECOND >= text.length / FASTEST", "true"],
+  ["memory: one space for each person", "server/connectors/pinecone.ts", "/^[a-z0-9-]{1,64}$/.test(space)", "true"],
+  ["box: a repeated upload is one file", "server/connectors/box.ts", "|| e.status !== 409", "|| e.status !== 418"],
+  ["files: tied to their own place", LOCK, "iv).setAAD(Buffer.from(name))", 'iv).setAAD(Buffer.from("x"))'],
+  ["sign-in: an outage is not a sign-out", "server/connectors/workos.ts", 'e.kind === "refused") return null', "true) return null"],
+  ["queue: waits longer each time", QUEUE, "MINUTE * 2 ** job.tries / 2", "MINUTE / 2"],
+  ["queue: a failed job is kept", QUEUE, "UPDATE jobs SET tries = tries + 1, next_at = ? WHERE id = ?", "DELETE FROM jobs WHERE ? AND id = ?"],
+  ["store: a smaller step undoes only itself", OPEN, "ROLLBACK TO step; RELEASE step", "RELEASE step"],
+  ["ai: an amount has to be one that was said", NOTE, "else if (same(v, amount)) return", "else return"],
+  ["ai: a number counts once", NOTE, "numbers.filter((n) => !used.has(n)), same", "numbers, same"],
+  ["ai: sums need the words for them", NOTE, "EACH.test(said) && Number", "Number"],
+  ["ai: only counts that were said", NOTE, "return how !== undefined;", "return true;"],
+  ["ai: money that wasn't used is mentioned", NOTE, "if (!used.has(n) && looksLikeMoney", "if (false && looksLikeMoney"],
+  ["ai: another currency is asked about", NOTE, "if (otherMoney(said, traced.from, k.currency))", "if (false)"],
+  ["ai: nothing from the future", NOTE, "else if (past && day > k.today)", "else if (false)"],
+  ["ai: a day has to be said", NOTE, "if (!SAID_DAY.test(said)) return today;", ""],
+  ["ai: weekdays are counted by the code", NOTE, "&& weekday(day) !== days[0])", "&& false)"],
+  ["ai: a new bill needs its date", NOTE, 'if (kind === "bill_new" && (', 'if (false && ('],
+  ["ai: a close bill name is a guess", NOTE, "sure: has(said, bill.name)", "sure: true"],
+  ["ai: a guess waits for a yes", TALK, 'if (["spent", "income", "pay"].includes(i.kind) || (i.kind === "bill_paid" && i.sure))', 'if (["spent", "income", "pay", "bill_paid"].includes(i.kind))'],
+  ["ai: long numbers are hidden", "server/ai/numbers.ts", '\\d{8,}/g, "(number hidden)")', '\\d{99,}/g, "(number hidden)")'],
+  ["ai: the same tap is answered once", TALK, "if (before) return before;", ""],
+  ["ai: two taps at the same moment", TALK, "let turn = this.busy.get(id);", "let turn = undefined as Promise<Message> | undefined;"],
+  ["ai: the memory being down is no fault", TALK, "      return [];\n    }\n  }", "      throw e;\n    }\n  }"],
+  ["ai: a refusal doesn't stop the rest", TALK, "if (!(e instanceof Refused)) throw e;", "throw e;"],
+  ["ai: Google only where it is allowed", CHAIN, "!(withoutGoogle && p.google)", "true"],
+  ["ai: the daily limit", "server/ai/meter.ts", "WHERE n < ? RETURNING", "WHERE ? RETURNING"],
+  ["ai: the limit per minute", CHAIN, "last.length >= p.perMinute || ", ""],
+  ["ai: a receipt in another currency", "server/ai/receipt.ts", "isCurrency(code) && code !== currency ? code : null", "null"],
+  ["sign-in: only the browser that started", PEOPLE, "if (!same || !login", "if (!login"],
+  ["sign-in: works once", PEOPLE, "DELETE FROM logins WHERE state = ? RETURNING created_at, verifier", "SELECT created_at, verifier FROM logins WHERE state = ?"],
+  ["sign-in: in time", PEOPLE, " || this.clock() - login.created_at > LOGIN_LIFE", ""],
+  ["sign-in: the token is not stored as it is", PEOPLE, 'createHash("sha256").update(token).digest()', "Buffer.from(token)"],
+  ["sign-in: asked again after an hour", PEOPLE, "> ASK_AGAIN &&", "> 1e15 &&"],
+  ["sign-in: an outage signs nobody out", PEOPLE, "return this.clock() - checked < WITHOUT_ANSWER;", "return false;"],
+  ["sign-in: an outage doesn't last for ever", PEOPLE, "return this.clock() - checked < WITHOUT_ANSWER;", "return true;"],
+  ["sign-in: tabs share one question", PEOPLE, "let asked = this.asking.get(id);", "let asked = undefined as Promise<boolean> | undefined;"],
+  ["sign-in: one purse for each person", PEOPLE, 'if (typeof there === "number") return there;', ""],
+  ["sign-out: ends the session", PEOPLE, "    this.close(s.token);\n    return s.workosSession", "    return s.workosSession"],
+  ["demo: over after a day", PEOPLE, "> DEMO_LIFE ? null", "> 1e15 ? null"],
+  ["demo: cleared after a day", PEOPLE, "if (old.length) await this.backups", "if (old.length > 1e9) await this.backups"],
+  ["demo: only samples", APP, "if (u.demo) throw new No(403", "if (u.demo && !u.demo) throw new No(403"],
+  ["delete: what is down is finished later", PEOPLE, 'jobs.push(this.queue.add("forget-sign-in"', 'if (!this.workos.ready) jobs.push(this.queue.add("forget-sign-in"'],
+  ["delete: the memory too", PEOPLE, 'jobs.push(this.queue.add("forget-memory"', 'if (!this.workos.ready) jobs.push(this.queue.add("forget-memory"'],
+  ["delete: has to be confirmed", APP, '["confirm"] !== "DELETE"', '["confirm"] === undefined'],
+  ["web: other sites are refused", APP, "if (!from || !URL.canParse(from)", "if (false && !URL.canParse(from!)"],
+  ["web: the cookie is out of reach for scripts", APP, "httpOnly: true", "httpOnly: false"],
+  ["web: nothing is kept by the browser", APP, 'app.use("/api/*", async (c: Context, next) => {\n    c.header("Cache-Control", "no-store");', 'app.use("/api/*", async (c: Context, next) => {'],
+  ["limits: messages of a visitor", APP, "|| !meter.take(...talkKey(p), limit)", "|| !meter.take(...talkKey(p), 1e9)"],
+  ["limits: a failed message is given back", TALK, "      giveBack();\n", ""],
+  ["limits: demos from one address", APP, "if (!demos.ok(address(c))) throw tooMany();", ""],
+  ["limits: speech for one address", APP, "clips.ok(address(c)) && ", ""],
+  ["limits: taps in a day", APP, "p.user().demo ? TAPS.demo : TAPS.member))", "1e9))"],
+  ["limits: sample readings", APP, "if (!known && u.demo && !talks.ok(address(c))) throw tooMany();", ""],
+  ["regions: the country", "server/ai/region.ts", "CLOSED.has(country)", "false"],
+  ["regions: the time zone", "server/ai/region.ts", "|| !OPEN.has(zone)", ""],
+  ["regions: unknown is closed", "server/ai/region.ts", "!isCountry(country) || ", ""],
+  ["voice: heard once for each tap", APP, "if (p.reply(key)) return c.json(state(p, s, meter));\n    if (meter.used", "if (meter.used"],
+  ["voice: not too long", APP, "if (seconds > LONGEST)", "if (seconds > 1e9)"],
+  ["voice: only sound", APP, "if (!SOUNDS.test(type))", "if (false)"],
+  ["voice: spoken once", "server/routes/voice.ts", "this.clips.set(text, clip);", ""],
+  ["receipts: the bytes decide", PICTURES, 'text.startsWith("%PDF-") ? "application/pdf" : null', '"application/pdf"'],
+  ["receipts: only the owner's picture", PICTURES, "d.userId === userId && this.clock()", "this.clock()"],
+  ["receipts: locked before Box", STORE, "lock(this.fileKey(), name, picture.bytes)", "Buffer.from(picture.bytes)"],
+  ["receipts: only the owner opens one", STORE, "SELECT * FROM files WHERE user_id = :me AND entry_id = ?", "SELECT * FROM files WHERE :me AND entry_id = ?"],
+  ["receipts: a PDF is only downloaded", APP, 'f.type === "application/pdf" ?', "f.type === undefined ?"],
+  ["receipts: a file has no rights", APP, `contentSecurityPolicy: { defaultSrc: ["'none'"], sandbox: [] }`, "contentSecurityPolicy: {}"],
+  ["ai: a slow AI doesn't hold everybody up", CHAIN, ">= PLENTY || wait <= 0) next();", ">= 1e9 && wait <= 0) next();"],
+  ["ai: the backup joins when it takes too long", CHAIN, ">= PLENTY || wait <= 0) next();", ">= PLENTY) next();"],
+  ["ai: a wish is not bought yet", NOTE, "&& GONE.test(said) && !WISH.test(said))", "&& false)"],
+  ["ai: AIs with few calls are saved", CHAIN, "const PLENTY = 400;", "const PLENTY = 1;"],
+  ["ai: a trip is money for later", NOTE, 'kind = "spent";\n    if (kind === "income"', 'kind = "trip";\n    if (kind === "income"'],
+  ["ai: regular pay moves the plan", NOTE, '&& PAID.test(said)) kind = "pay";', '&& PAID.test(said)) kind = "income";'],
+  ["ai: a purchase at the place of a trip", NOTE, "alone && near.length === 1 ? near[0] : undefined", "undefined"],
+  ["ai: only when it is clear which purchase", NOTE, "alone && near.length === 1", "near.length === 1"],
+  ["ai: 2 loaves for 5 is 5", NOTE, "return { value: v, from }; // ", "return { value: v * 2, from }; // "],
 ];
 
 const root = join(import.meta.dirname, ".."), folder = mkdtempSync(join(tmpdir(), "pursetalk-break-"));
@@ -97,10 +178,19 @@ function copy(name: string): string {
   return dir;
 }
 
-/** Runs the tests of the rules. `all` waits for every test; otherwise it stops at the first one that fails. */
-function run(dir: string, all = false): Promise<{ failed: string | null; passed: number }> {
+const TESTS = ["money", "days", "plan", "request", "store", "wait", "safety", "simulate", "connectors", "ai", "api", "attack"];
+/** The tests closest to a file. They run first; the others only run when these notice nothing. */
+const NEAR: [string, string[]][] = [["shared/", ["money", "days"]], ["server/engine/", ["plan", "request"]], ["server/db/", ["store", "wait", "safety"]], ["server/connectors/", ["connectors"]], ["server/ai/", ["ai"]], ["server/", ["api", "attack"]]];
+
+async function runFor(dir: string, file: string) {
+  const near = NEAR.find(([start]) => file.startsWith(start))?.[1] ?? TESTS, first = await run(dir, near);
+  return first.failed ? first : run(dir, TESTS.filter((t) => !near.includes(t)));
+}
+
+/** Runs tests. `all` waits for every one; otherwise it stops at the first that fails. */
+function run(dir: string, names: string[], all = false): Promise<{ failed: string | null; passed: number }> {
   return new Promise((done, fail) => {
-    const files = ["money", "days", "plan", "request", "store", "wait", "safety", "simulate"].map((f) => `tests/${f}.test.ts`);
+    const files = names.map((f) => `tests/${f}.test.ts`);
     const p = spawn(process.execPath, ["--test", "--test-reporter=tap", "--test-concurrency=2", "--test-timeout=30000", ...files], { cwd: dir, stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     const first = () => /^not ok \d+ - (.*)$/m.exec(out)?.[1] ?? null;
@@ -115,11 +205,11 @@ function run(dir: string, all = false): Promise<{ failed: string | null; passed:
 
 let missed = 0;
 try {
-  const clean = await run(copy("unchanged"), true);
-  if (clean.failed || clean.passed < 60) throw new Error(`The unchanged copy must pass first. Passed: ${clean.passed}. Failed: ${clean.failed}`);
+  const clean = await run(copy("unchanged"), TESTS, true);
+  if (clean.failed || clean.passed < 155) throw new Error(`The unchanged copy must pass first. Passed: ${clean.passed}. Failed: ${clean.failed}`);
   console.log(`Unchanged copy: ${clean.passed} tests pass. Now ${wanted.length} rules, one at a time.`);
   const queue = wanted.entries();
-  await Promise.all([1, 2, 3].map(async () => {
+  await Promise.all([1, 2, 3, 4].map(async () => {
     for (const [n, [name, file, from, to]] of queue) {
       const dir = copy(String(n)), path = join(dir, file), code = readFileSync(path, "utf8"), found = code.split(from).length - 1;
       if (found !== 1) {
@@ -128,7 +218,7 @@ try {
         continue;
       }
       writeFileSync(path, code.replace(from, () => to));
-      const { failed } = await run(dir);
+      const { failed } = await runFor(dir, file);
       // A test file that can't run at all proves nothing: the replacement itself is broken.
       const why = failed === null ? "switched off, and no test noticed" : failed.endsWith(".ts") ? `the changed code can't run (${failed})` : null;
       if (why) missed++;

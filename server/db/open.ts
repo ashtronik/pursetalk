@@ -4,16 +4,19 @@ import { MIGRATIONS } from "./migrations.ts";
 
 export type Db = DatabaseSync;
 
-/** Everything inside happens, or nothing does. The lock is taken at the start, so two programs can't both read first. */
+/**
+ * Everything inside happens, or nothing does. The lock is taken at the start, so two programs can't both read first.
+ * Inside another one it is a smaller step: if it fails and the outer one goes on, only its own changes are undone.
+ */
 export function together<T>(db: Db, work: () => T): T {
-  if (db.isTransaction) return work();
-  db.exec("BEGIN IMMEDIATE");
+  const [start, keep, undo] = db.isTransaction ? ["SAVEPOINT step", "RELEASE step", "ROLLBACK TO step; RELEASE step"] : ["BEGIN IMMEDIATE", "COMMIT", "ROLLBACK"];
+  db.exec(start);
   try {
     const result = work();
-    db.exec("COMMIT");
+    db.exec(keep);
     return result;
   } catch (e) {
-    if (db.isTransaction) db.exec("ROLLBACK");
+    if (db.isTransaction) db.exec(undo);
     throw e;
   }
 }

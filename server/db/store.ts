@@ -1,9 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
 import { addDays, daysBetween, isDay, isZone, localDay } from "../../shared/days.ts";
-import { decimals, isCurrency, LARGEST_MAJOR, relabel } from "../../shared/money.ts";
+import { decimals, format, isCurrency, LARGEST_MAJOR, relabel } from "../../shared/money.ts";
 import { billState, free, makePlan, type Plan } from "../engine/plan.ts";
+import type { Unclear } from "../ai/note.ts";
 import { decide, isWait, next, type Decision } from "../engine/request.ts";
+import { lock, unlock } from "../connectors/lock.ts";
 import type { Action, Bill, Bucket, Entry, Goal, Money, RequestStatus, Trip } from "../engine/types.ts";
 import { together, type Db } from "./open.ts";
 
@@ -24,6 +26,7 @@ export interface NewUser {
   balance: number;
   waitMinutes: number;
   demo: boolean;
+  name?: string;
 }
 
 export interface NewEntry {
@@ -59,6 +62,29 @@ export interface RequestRow {
   decidedAt: number | null;
 }
 
+/** What a reply holds besides its words, so the screen can show it again later. */
+export interface MessageData {
+  lines: string[];
+  /** Which AI read the note, or "code" when none was needed. */
+  by?: string;
+  entries?: number[];
+  /** The want to decide on. */
+  want?: number;
+  past?: { said: string; day: string };
+  /** A bill whose name was only close: written down after a yes. */
+  confirm?: { billId: number; amount: number; day: string; name: string; cash: boolean };
+  /** Our own question that is still waiting for an amount. */
+  open?: Unclear;
+}
+
+export interface Message {
+  id: number;
+  who: "me" | "app";
+  text: string;
+  at: number;
+  data: MessageData;
+}
+
 type Row = Record<string, string | number | null | Uint8Array>;
 type NewBill = { name: string; amount: number; nextDue: string; kind: "bill" | "sub" };
 
@@ -92,8 +118,8 @@ export function createUser(db: Db, u: NewUser, clock: () => number = Date.now): 
   if (!isCurrency(u.currency) || !isZone(u.zone) || !isWait(u.waitMinutes)) throw bad("Currency, time zone or wait length is not known.");
   const now = clock(), today = localDay(now, u.zone), payday = futurePayday(u.payday, today), balance = money(u.balance, u.currency, 0), country = words(u.country, 40, "Country");
   return together(db, () => {
-    const id = Number(db.prepare("INSERT INTO users (created_at, currency, country, zone, payday, wait_minutes, demo, file_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(now, u.currency, country, u.zone, payday, u.waitMinutes, u.demo ? 1 : 0, randomBytes(32)).lastInsertRowid);
+    const id = Number(db.prepare("INSERT INTO users (created_at, currency, country, zone, payday, wait_minutes, demo, file_key, name, space) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(now, u.currency, country, u.zone, payday, u.waitMinutes, u.demo ? 1 : 0, randomBytes(32), maybe(u.name, 40, "Your name"), randomBytes(16).toString("hex")).lastInsertRowid);
     db.prepare("INSERT INTO balances (user_id, created_at, amount, currency, day, after_entry) VALUES (?, ?, ?, ?, ?, 0)").run(id, now, balance, u.currency, today);
     return id;
   });
@@ -104,8 +130,8 @@ export function createUser(db: Db, u: NewUser, clock: () => number = Date.now): 
  * Every write takes a key from the tap that caused it: the same key again returns the first answer and changes nothing.
  */
 export class Purse {
-  private readonly db: Db;
-  private readonly id: number;
+  readonly db: Db;
+  readonly id: number;
   private readonly clock: () => number;
 
   constructor(db: Db, userId: number, clock: () => number = Date.now) {
@@ -119,11 +145,19 @@ export class Purse {
   user() {
     const u = this.row("SELECT * FROM users WHERE id = :me");
     if (!u) throw new Refused("not-found");
-    return { currency: u["currency"] as string, country: u["country"] as string, zone: u["zone"] as string, payday: u["payday"] as string, waitMinutes: u["wait_minutes"] as number, voice: u["voice"] === 1, demo: u["demo"] === 1 };
+    return { currency: u["currency"] as string, country: u["country"] as string, zone: u["zone"] as string, payday: u["payday"] as string, waitMinutes: u["wait_minutes"] as number, voice: u["voice"] === 1, demo: u["demo"] === 1, name: u["name"] as string, space: u["space"] as string };
   }
 
   today(): string {
     return localDay(this.clock(), this.user().zone);
+  }
+
+  now = (): number => this.clock();
+
+  /** Names only, for the AI. It never sees a balance. */
+  names() {
+    const pick = (table: string, more = "") => this.rows(`SELECT id, name FROM ${table} WHERE user_id = :me AND deleted_at IS NULL${more} ORDER BY id`) as unknown as { id: number; name: string }[];
+    return { today: this.today(), currency: this.user().currency, bills: pick("bills"), trips: pick("trips", " AND closed = 0"), goals: pick("goals") };
   }
 
   /** Everything the money rules need, in the currency the user has now. */
@@ -180,6 +214,17 @@ export class Purse {
     return r ? { ...r, ready: this.clock() >= r.endsAt! } : null;
   }
 
+  /** The want on the table: asked, not decided, not waiting. */
+  asking(): RequestRow | null {
+    const r = this.row("SELECT * FROM requests WHERE user_id = :me AND status = 'open' ORDER BY id DESC LIMIT 1");
+    return r ? toRequest(r, this.user().currency) : null;
+  }
+
+  request(id: number): RequestRow {
+    const r = this.found(this.row("SELECT * FROM requests WHERE user_id = :me AND id = ?", id));
+    return toRequest(r, this.user().currency);
+  }
+
   /** What the person decided before, newest first. */
   pastRequests(): RequestRow[] {
     const { currency } = this.user();
@@ -195,8 +240,8 @@ export class Purse {
 
   /** The person's whole record, for "Download my data". */
   everything() {
-    const tables = ["balances", "entries", "versions", "bills", "goals", "moves", "trips", "requests"];
-    return { settings: this.user(), ...Object.fromEntries(tables.map((t) => [t, this.rows(`SELECT * FROM ${t} WHERE user_id = :me ORDER BY id`).map((r) => ({ ...r, user_id: undefined }))])) };
+    const tables = ["balances", "entries", "versions", "bills", "goals", "moves", "trips", "requests", "messages"];
+    return { settings: { ...this.user(), space: undefined }, ...Object.fromEntries(tables.map((t) => [t, this.rows(`SELECT * FROM ${t} WHERE user_id = :me ORDER BY id`).map((r) => ({ ...r, user_id: undefined }))])) };
   }
 
   // Entries
@@ -244,7 +289,46 @@ export class Purse {
     });
   }
 
+  /** The newest entry with this name from the last month. */
+  lastNamed(name: string): EntryRow | undefined {
+    const same = (e: EntryRow) => e.name.toLowerCase() === name.toLowerCase(), first = addDays(this.today(), -31);
+    return this.history().find((e) => !e.deleted && e.day >= first && same(e));
+  }
+
+  // Talking
+
+  /** Oldest first. */
+  messages(most = 60): Message[] {
+    return this.rows("SELECT * FROM messages WHERE user_id = :me ORDER BY id DESC LIMIT ?", most).reverse().map(toMessage);
+  }
+
+  message(id: number): Message | undefined {
+    const m = this.row("SELECT * FROM messages WHERE user_id = :me AND id = ?", id);
+    return m && toMessage(m);
+  }
+
+  /** What was answered to this tap before. */
+  reply(key: string): Message | undefined {
+    const m = this.row("SELECT * FROM messages WHERE user_id = :me AND key = ? AND who = 'app'", key);
+    return m && toMessage(m);
+  }
+
+  /** Keeps what the person said, if anything, and the answer to it. */
+  keep(key: string, said: string, data: MessageData): Message {
+    const put = (who: "me" | "app", text: string, more: string) => this.run("INSERT INTO messages (user_id, created_at, key, who, text, data) VALUES (:me, ?, ?, ?, ?, ?)", this.clock(), key, who, text, more);
+    return together(this.db, () => {
+      if (said) put("me", said, "{}");
+      return this.message(put("app", data.lines.join(" "), JSON.stringify(data)))!;
+    });
+  }
+
   // Wants
+
+  /** Answers "can I afford this?" and changes nothing. */
+  check(amount: number): Decision {
+    const { currency } = this.user();
+    return decide(this.plan(), money(amount, currency), 10 ** decimals(currency));
+  }
 
   ask(key: string, want: { name: string; amount: number; said: string }): { id: number; decision: Decision } {
     return this.once(key, ["ask", want], () => {
@@ -344,7 +428,8 @@ export class Purse {
     this.once(key, ["moveSavings", id, amount], () => {
       const g = this.goal(id), { currency } = this.user();
       money(Math.abs(amount), currency);
-      if (amount > free(this.plan()) || -amount > g.aside) throw new Refused("too-much");
+      const most = amount > 0 ? free(this.plan()) : g.aside;
+      if (Math.abs(amount) > most) throw new Refused("too-much", amount > 0 ? `You can put in up to ${format(most, currency)} without touching bills.` : `You can take out up to ${format(most, currency)} here.`);
       this.run("INSERT INTO moves (user_id, created_at, goal_id, amount, currency) VALUES (:me, ?, ?, ?, ?)", this.clock(), id, amount, currency);
     });
   }
@@ -380,6 +465,37 @@ export class Purse {
 
   removeTrip = (key: string, id: number): void => this.hide(key, "trips", id);
   restoreTrip = (key: string, id: number): void => this.show(key, "trips", id);
+
+  // Files
+
+  private fileKey = () => this.row("SELECT file_key FROM users WHERE id = :me")!["file_key"] as Uint8Array;
+
+  /** Writes a receipt down and keeps its picture, locked with the person's own key. It stays here until Box has it. */
+  addReceipt(key: string, e: NewEntry, picture: { type: string; bytes: Uint8Array }): { entryId: number; fileId: number } {
+    return this.once(key, ["addReceipt", e, picture.type], () => {
+      const m = this.money(), entryId = this.addOne(e, m), name = `${randomBytes(16).toString("hex")}.locked`;
+      const fileId = this.run("INSERT INTO files (user_id, created_at, name, type, entry_id, locked) VALUES (:me, ?, ?, ?, ?, ?)", this.clock(), name, picture.type, entryId, lock(this.fileKey(), name, picture.bytes));
+      return { entryId, fileId };
+    });
+  }
+
+  /** A locked file that Box doesn't have yet. */
+  waitingFile(id: number): { name: string; locked: Uint8Array } | undefined {
+    return this.row("SELECT name, locked FROM files WHERE user_id = :me AND id = ? AND locked IS NOT NULL", id) as { name: string; locked: Uint8Array } | undefined;
+  }
+
+  fileMoved(id: number, boxId: string): void {
+    this.run("UPDATE files SET box_id = ?, locked = NULL WHERE user_id = :me AND id = ?", boxId, id);
+  }
+
+  withFiles = (): Set<number> => new Set(this.rows("SELECT entry_id FROM files WHERE user_id = :me").map((r) => r["entry_id"] as number));
+
+  /** The opened picture of an entry. `fetch` gets it from Box. */
+  async file(entryId: number, fetch: (boxId: string) => Promise<Uint8Array>): Promise<{ type: string; bytes: Buffer }> {
+    const f = this.found(this.row("SELECT * FROM files WHERE user_id = :me AND entry_id = ?", entryId)), key = this.fileKey();
+    const locked = (f["locked"] as Uint8Array | null) ?? (await fetch(f["box_id"] as string));
+    return { type: f["type"] as string, bytes: unlock(key, f["name"] as string, locked) };
+  }
 
   // Settings
 
@@ -491,6 +607,8 @@ export class Purse {
   private rows = (sql: string, ...values: SQLInputValue[]) => this.db.prepare(sql).all({ me: this.id }, ...values) as Row[];
   private run = (sql: string, ...values: SQLInputValue[]) => Number(this.db.prepare(sql).run({ me: this.id }, ...values).lastInsertRowid);
 }
+
+const toMessage = (m: Row): Message => ({ id: m["id"] as number, who: m["who"] as "me" | "app", text: m["text"] as string, at: m["created_at"] as number, data: { lines: [], ...(JSON.parse(m["data"] as string) as Partial<MessageData>) } });
 
 /** An amount from the database, in the currency the user has now. */
 const inCurrency = (r: Row, column: string, currency: string): number => relabel(r[column] as number, r["currency"] as string, currency);
