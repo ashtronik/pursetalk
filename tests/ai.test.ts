@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { AiBusy, Chain, type Provider } from "../server/ai/chain.ts";
 import { Meter } from "../server/ai/meter.ts";
-import { check, Nonsense, prompt, type Known, type Reading } from "../server/ai/note.ts";
+import { check, Nonsense, prompt, type Reading } from "../server/ai/note.ts";
 import { hide, numbersIn } from "../server/ai/numbers.ts";
 import { checkReceipt } from "../server/ai/receipt.ts";
 import { aloud } from "../server/ai/say.ts";
@@ -11,11 +11,9 @@ import { Down } from "../server/connectors/http.ts";
 import { openDb } from "../server/db/open.ts";
 import { parse } from "../shared/money.ts";
 import { Clock, HOUR, key, samplePurse } from "./db.ts";
-import { BILLS, GOALS, NOTES, TRIPS, type Note } from "./notes.ts";
+import { grade, known, TODAY } from "./grade.ts";
+import { NOTES, type Note } from "./notes.ts";
 
-const TODAY = "2026-12-29";
-const named = (names: string[]) => names.map((name, n) => ({ id: n + 1, name }));
-const known = (n: Partial<Note> = {}): Known => ({ today: TODAY, currency: n.currency ?? "USD", bills: named(BILLS), trips: named(TRIPS), goals: named(GOALS), past: [] });
 const item = (o: object) => ({ kind: "spent", name: "Lunch", amount: 1, times: 1, day: TODAY, cash: false, category: "Food", match: "", ...o });
 const reply = (items: object[], question = "none") => JSON.stringify({ items: items.map(item), question, past: 0 });
 /** The reply a perfect AI would give. */
@@ -50,6 +48,14 @@ test(`${NOTES.length} graded notes: a right answer passes the checks whole`, () 
     assert.deepEqual(got(r), n.items.map(([kind, amount]) => [kind, amount === null ? null : minor(amount, n.currency)]), n.said);
     n.items.forEach(([, , more], i) => assert.equal(r.items[i]!.day, more?.day ?? TODAY, n.said));
   }
+});
+
+test("the grader: right answers pass, a wrong kind, amount or day is harm, silence is not", () => {
+  for (const n of NOTES) assert.deepEqual([n.said, grade(n, check(n.said, perfect(n), known(n))).mark], [n.said, "right"]);
+  const lunch = NOTES[0]!, mark = (o: object) => grade(lunch, check("Lunch was 11.50 or 12", reply([{ amount: 11.5, ...o }]), known())).mark;
+  assert.deepEqual([mark({}), mark({ kind: "income" }), mark({ amount: 12 }), grade(lunch, check(lunch.said, reply([]), known())).mark], ["right", "wrong", "wrong", "asked"]);
+  const rent = NOTES.find((n) => n.said.startsWith("I paid the rent"))!;
+  assert.equal(grade(rent, check("I paid the rent and the gym, 900", reply([{ kind: "bill_paid", amount: 900, match: "Gym" }]), known())).mark, "wrong", "the wrong bill");
 });
 
 test("graded notes: no made-up amount ever gets through", () => {
