@@ -1,0 +1,143 @@
+/**
+ * Proves that the tests can fail. It switches off one money or safety rule at a time in a copy of the code and runs the
+ * tests: at least one has to notice. A copy with nothing changed runs first and has to pass.
+ *   npm run break            every rule
+ *   npm run break -- payday  only the ones with "payday" in their name
+ */
+import { spawn } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const PLAN = "server/engine/plan.ts", REQUEST = "server/engine/request.ts", STORE = "server/db/store.ts", OPEN = "server/db/open.ts", STEPS = "server/db/migrations.ts", BACKUP = "server/db/backup.ts", MONEY = "shared/money.ts", DAYS = "shared/days.ts";
+
+/** What is switched off, in which file, the exact code, and what replaces it. */
+const RULES: [string, string, string, string][] = [
+  ["money: too many decimals are refused", MONEY, "|| cents.length > d", ""],
+  ["money: the largest amount", MONEY, "&& minor <= LARGEST_MAJOR * 10 ** d", ""],
+  ["money: large amounts keep every digit", MONEY, "format(text as `${number}`)", "format(Number(Number(text).toPrecision(12)))"],
+  ["money: never turns into zero", MONEY, "Math.max(1, Math.round(", "Math.max(0, Math.round("],
+  ["days: the 31st in short months", DAYS, "Math.min(d, last)", "d"],
+  ["days: the user's own time zone", DAYS, "timeZone: name,", 'timeZone: "UTC",'],
+  ["plan: bills are kept first", PLAN, "start - bills - savings", "start - savings"],
+  ["plan: savings are kept", PLAN, "- bills - savings - plans", "- bills - plans"],
+  ["plan: trips are kept", PLAN, "- savings - plans, daily", "- savings, daily"],
+  ["plan: never a negative daily amount", PLAN, "Math.max(0, Math.floor(safe / days))", "Math.floor(safe / days)"],
+  ["plan: rounded down, never up", PLAN, "Math.floor(safe / days)", "Math.ceil(safe / days)"],
+  ["plan: only today's spending counts today", PLAN, '&& e.day === m.today', ""],
+  ["plan: extras don't count against today", PLAN, 'e.bucket === "daily" && e.day', 'e.bucket !== "income" && e.day'],
+  ["plan: entries from before the balance", PLAN, "&& e.day >= m.balance.day", ""],
+  ["plan: entries written before the balance", PLAN, "e.id > m.balance.afterEntry && ", ""],
+  ["plan: paused bills are not counted", PLAN, "bill.paused ? 0 : ", ""],
+  ["plan: late bills stay owed", PLAN, "inPlan = due < payday", "inPlan = due < payday && due >= today"],
+  ["plan: bills after payday are not counted", PLAN, "inPlan = due < payday", "inPlan = due <= payday"],
+  ["plan: paid bills are not counted", PLAN, "if (!paid.has(due))", "if (!paid.has(due) || !next)"],
+  ["plan: a payment belongs to its own bill", PLAN, "e.billId === bill.id", "e.billId !== null"],
+  ["plan: trip spending uses the trip's money", PLAN, "t.amount - sum(", "t.amount - 0 * sum("],
+  ["plan: a trip over budget", PLAN, "Math.max(0, t.amount", "Math.max(-1e9, t.amount"],
+  ["plan: closed trips give money back", PLAN, "t.closed ? 0 : ", ""],
+  ["payday: moves to the next month", PLAN, "<= m.today) n++", "< m.today) n++"],
+  ["payday: early pay moves the plan", PLAN, "if (paidFor(payday))", "if (false)"],
+  ["payday: only recent pay counts", PLAN, "e.day >= addDays(day, -EARLY_PAY) && ", ""],
+  ["payday: asks when pay is missing", PLAN, "askPayday: n > 0 &&", "askPayday: n < 0 &&"],
+  ["plan: free money leaves today's spending out", PLAN, "p.safe - p.spentToday)", "p.safe)"],
+  ["want: fits only inside today", REQUEST, "amount <= p.left", "amount <= p.daily"],
+  ["want: trips before savings before bills", REQUEST, "Math.min(amount, p.plans), savings", "0, savings"],
+  ["want: an old shortfall isn't blamed on it", REQUEST, "after.plans - before.plans", "after.plans"],
+  ["want: a tiny part isn't offered", REQUEST, "p.left >= unit", "p.left > 0"],
+  ["wait: Take it before the end", REQUEST, "now.now < r.endsAt", "false"],
+  ["wait: the exact last moment", REQUEST, "now.now < r.endsAt", "now.now <= r.endsAt"],
+  ["want: decided once", REQUEST, 'if (r.status !== "open" && r.status !== "waiting")', "if (false)"],
+  ["want: urgent always works", REQUEST, 'if (action === "urgent")', 'if (action === "urgent" && r.status === "open")'],
+  ["want: taking needs to fit", REQUEST, "now.fits ?", "true ?"],
+  ["store: the same tap counts once", STORE, "      if (before) {", "      if (before && !key) {"],
+  ["store: a key can't be used for something else", STORE, "if (!print.equals(before[\"what\"] as Uint8Array))", "if (false)"],
+  ["store: rows belong to one person, reading", STORE, "SELECT * FROM requests WHERE user_id = :me AND id = ?", "SELECT * FROM requests WHERE (user_id = :me OR 1) AND id = ?"],
+  ["store: rows belong to one person, changing", STORE, "SELECT id FROM ${table} WHERE user_id = :me AND id = ? AND deleted_at IS NULL", "SELECT id FROM ${table} WHERE (user_id = :me OR 1) AND id = ? AND deleted_at IS NULL"],
+  ["store: rows belong to one person, putting back", STORE, "SELECT id FROM ${table} WHERE user_id = :me AND id = ?`, id) ?? undefined);\n      this.run", "SELECT id FROM ${table} WHERE (user_id = :me OR 1) AND id = ?`, id) ?? undefined);\n      this.run"],
+  ["store: whole amounts only", STORE, "!Number.isSafeInteger(value) || ", ""],
+  ["store: no entries in the future", STORE, "|| day > m.today", ""],
+  ["store: savings stop at what is free", STORE, "amount > free(this.plan()) || ", ""],
+  ["store: savings can't be taken twice", STORE, "|| -amount > g.aside", ""],
+  ["store: a part can't be more than is left", STORE, "part > plan.left || ", ""],
+  ["store: one wait at a time", STORE, 'if (this.waiting()) throw new Refused("one-wait");', ""],
+  ["store: a new want closes the old one", STORE, "SET status = 'dropped', decided_at = ? WHERE user_id = :me AND status = 'open'", "SET status = 'dropped', decided_at = ? WHERE user_id = :me AND status = 'none'"],
+  ["store: urgent asks why", STORE, 'words(with_.reason, 140, "The reason")', '(with_.reason ?? "")'],
+  ["store: deleted entries leave the plan", STORE, "entries: history.filter((e) => !e.deleted)", "entries: history"],
+  ["store: a deleted entry can't be edited", STORE, 'if (old.deleted) throw new Refused("deleted");', ""],
+  ["store: a payment put back covers the next month", STORE, "taken ? { ...old, billDue", "taken && !old ? { ...old, billDue"],
+  ["store: the 31st survives a price change", STORE, "keepsDate ? old.firstDue : nextDue", "nextDue"],
+  ["store: price rises are remembered", STORE, "amount > old.amount ? old.amount", "amount < old.amount ? old.amount"],
+  ["store: a trip can't cost less than was written down", STORE, 'if (rest < 0) throw new Refused("too-little");', ""],
+  ["store: a trip only adds the difference", STORE, "currency, 0) - t.spent;", "currency, 0);"],
+  ["store: kept money is counted by month", STORE, '&& localDay(r.decidedAt!, zone).startsWith(month)', ""],
+  ["store: the demo waits 20 seconds", STORE, "user.demo && user.waitMinutes ? DEMO_WAIT : ", ""],
+  ["store: the note is all or nothing", OPEN, '    if (db.isTransaction) db.exec("ROLLBACK");\n', '    if (db.isTransaction) db.exec("COMMIT");\n'],
+  ["store: the lock is taken first", OPEN, "BEGIN IMMEDIATE", "BEGIN DEFERRED"],
+  ["file: damage is noticed", OPEN, 'if (health !== "ok")', "if (false)"],
+  ["file: an older program refuses newer data", OPEN, "if (at > steps.length)", "if (false)"],
+  ["file: deleted data is overwritten", OPEN, "PRAGMA secure_delete = ON", "PRAGMA secure_delete = OFF"],
+  ["file: links between people are refused", OPEN, "PRAGMA foreign_keys = ON", "PRAGMA foreign_keys = OFF"],
+  ["file: history can't be changed", STEPS, "${table}_no_change BEFORE UPDATE ON ${table} BEGIN", "${table}_no_change BEFORE UPDATE ON ${table} WHEN 0 BEGIN"],
+  ["file: history can't be deleted", STEPS, "WHERE id = OLD.user_id) IS NOT 1", "WHERE id = OLD.user_id) IS 5"],
+  ["backup: old copies go when a person leaves", BACKUP, "      for (const f of readdirSync(this.dir)) rmSync(join(this.dir, f), { force: true });\n", ""],
+  ["backup: the log is emptied when a person leaves", BACKUP, '      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");\n', ""],
+  ["backup: only the newest are kept", BACKUP, "slice(0, -KEEP)", "slice(0, 0)"],
+  ["backup: only the app can read them", BACKUP, "    chmodSync(draft, 0o600);\n", "    chmodSync(draft, 0o644);\n"],
+  ["backup: copies wait for a deletion", BACKUP, "this.line.then(work)", "work()"],
+];
+
+const root = join(import.meta.dirname, ".."), folder = mkdtempSync(join(tmpdir(), "pursetalk-break-"));
+const wanted = RULES.filter(([name]) => name.includes(process.argv[2] ?? ""));
+
+function copy(name: string): string {
+  const dir = join(folder, name);
+  for (const part of ["server", "shared", "tests", "package.json"]) cpSync(join(root, part), join(dir, part), { recursive: true });
+  symlinkSync(join(root, "node_modules"), join(dir, "node_modules"));
+  return dir;
+}
+
+/** Runs the tests of the rules. `all` waits for every test; otherwise it stops at the first one that fails. */
+function run(dir: string, all = false): Promise<{ failed: string | null; passed: number }> {
+  return new Promise((done, fail) => {
+    const files = ["money", "days", "plan", "request", "store", "wait", "safety", "simulate"].map((f) => `tests/${f}.test.ts`);
+    const p = spawn(process.execPath, ["--test", "--test-reporter=tap", "--test-concurrency=2", "--test-timeout=30000", ...files], { cwd: dir, stdio: ["ignore", "pipe", "ignore"] });
+    let out = "";
+    const first = () => /^not ok \d+ - (.*)$/m.exec(out)?.[1] ?? null;
+    p.stdout.on("data", (d) => {
+      out += String(d);
+      if (!all && first() !== null) p.kill();
+    });
+    p.on("error", fail);
+    p.on("close", (code) => done({ failed: first() ?? (code === 0 ? null : "the tests stopped early.ts"), passed: Number(/^# pass (\d+)/m.exec(out)?.[1] ?? 0) }));
+  });
+}
+
+let missed = 0;
+try {
+  const clean = await run(copy("unchanged"), true);
+  if (clean.failed || clean.passed < 60) throw new Error(`The unchanged copy must pass first. Passed: ${clean.passed}. Failed: ${clean.failed}`);
+  console.log(`Unchanged copy: ${clean.passed} tests pass. Now ${wanted.length} rules, one at a time.`);
+  const queue = wanted.entries();
+  await Promise.all([1, 2, 3].map(async () => {
+    for (const [n, [name, file, from, to]] of queue) {
+      const dir = copy(String(n)), path = join(dir, file), code = readFileSync(path, "utf8"), found = code.split(from).length - 1;
+      if (found !== 1) {
+        missed++;
+        console.log(`FAIL ${name}: the code to switch off was found ${found} times in ${file}. Update this list.`);
+        continue;
+      }
+      writeFileSync(path, code.replace(from, () => to));
+      const { failed } = await run(dir);
+      // A test file that can't run at all proves nothing: the replacement itself is broken.
+      const why = failed === null ? "switched off, and no test noticed" : failed.endsWith(".ts") ? `the changed code can't run (${failed})` : null;
+      if (why) missed++;
+      console.log(why ? `FAIL ${name}: ${why}` : `ok   ${name}  <- ${failed}`);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }));
+} finally {
+  rmSync(folder, { recursive: true, force: true });
+}
+console.log(missed ? `${missed} of ${wanted.length} rules are not protected by a test.` : `All ${wanted.length} rules are protected.`);
+process.exit(missed ? 1 : 0);
