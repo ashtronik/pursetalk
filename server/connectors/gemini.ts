@@ -10,7 +10,7 @@ export interface Question {
 export type Brain = (q: Question) => Promise<string>;
 
 /** Two right answers in twelve took about 7 seconds, so 8 is the limit for one AI. */
-export const AI_LIMIT = { limit: 8000, pause: 400 };
+export const AI_LIMIT = { limit: 8000, tries: 1 }; // the chain itself decides about a second try, because each one counts
 
 export const gemini = (c: Config, model: string): Brain => async ({ system, text, image }) => {
   const parts: unknown[] = [{ text }];

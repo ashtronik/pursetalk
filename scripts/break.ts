@@ -9,7 +9,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const PLAN = "server/engine/plan.ts", REQUEST = "server/engine/request.ts", STORE = "server/db/store.ts", OPEN = "server/db/open.ts", STEPS = "server/db/migrations.ts", BACKUP = "server/db/backup.ts", HTTP = "server/connectors/http.ts", VOICE = "server/connectors/deepgram.ts", LOCK = "server/connectors/lock.ts", QUEUE = "server/connectors/queue.ts", MONEY = "shared/money.ts", DAYS = "shared/days.ts";
+const PLAN = "server/engine/plan.ts", REQUEST = "server/engine/request.ts", STORE = "server/db/store.ts", OPEN = "server/db/open.ts", STEPS = "server/db/migrations.ts", BACKUP = "server/db/backup.ts", HTTP = "server/connectors/http.ts", VOICE = "server/connectors/deepgram.ts", LOCK = "server/connectors/lock.ts", QUEUE = "server/connectors/queue.ts", NOTE = "server/ai/note.ts", CHAIN = "server/ai/chain.ts", TALK = "server/ai/talk.ts", MONEY = "shared/money.ts", DAYS = "shared/days.ts";
 
 /** What is switched off, in which file, the exact code, and what replaces it. */
 const RULES: [string, string, string, string][] = [
@@ -57,8 +57,8 @@ const RULES: [string, string, string, string][] = [
   ["store: rows belong to one person, putting back", STORE, "SELECT id FROM ${table} WHERE user_id = :me AND id = ?`, id) ?? undefined);\n      this.run", "SELECT id FROM ${table} WHERE (user_id = :me OR 1) AND id = ?`, id) ?? undefined);\n      this.run"],
   ["store: whole amounts only", STORE, "!Number.isSafeInteger(value) || ", ""],
   ["store: no entries in the future", STORE, "|| day > m.today", ""],
-  ["store: savings stop at what is free", STORE, "amount > free(this.plan()) || ", ""],
-  ["store: savings can't be taken twice", STORE, "|| -amount > g.aside", ""],
+  ["store: savings stop at what is free", STORE, "const most = amount > 0 ? free(this.plan()) : g.aside;", "const most = amount > 0 ? Infinity : g.aside;"],
+  ["store: savings can't be taken twice", STORE, "const most = amount > 0 ? free(this.plan()) : g.aside;", "const most = amount > 0 ? free(this.plan()) : Infinity;"],
   ["store: a part can't be more than is left", STORE, "part > plan.left || ", ""],
   ["store: one wait at a time", STORE, 'if (this.waiting()) throw new Refused("one-wait");', ""],
   ["store: a new want closes the old one", STORE, "SET status = 'dropped', decided_at = ? WHERE user_id = :me AND status = 'open'", "SET status = 'dropped', decided_at = ? WHERE user_id = :me AND status = 'none'"],
@@ -72,7 +72,7 @@ const RULES: [string, string, string, string][] = [
   ["store: a trip only adds the difference", STORE, "currency, 0) - t.spent;", "currency, 0);"],
   ["store: kept money is counted by month", STORE, '&& localDay(r.decidedAt!, zone).startsWith(month)', ""],
   ["store: the demo waits 20 seconds", STORE, "user.demo && user.waitMinutes ? DEMO_WAIT : ", ""],
-  ["store: the note is all or nothing", OPEN, '    if (db.isTransaction) db.exec("ROLLBACK");\n', '    if (db.isTransaction) db.exec("COMMIT");\n'],
+  ["store: the note is all or nothing", OPEN, "if (db.isTransaction) db.exec(undo);", 'if (db.isTransaction) db.exec("COMMIT");'],
   ["store: the lock is taken first", OPEN, "BEGIN IMMEDIATE", "BEGIN DEFERRED"],
   ["file: damage is noticed", OPEN, 'if (health !== "ok")', "if (false)"],
   ["file: an older program refuses newer data", OPEN, "if (at > steps.length)", "if (false)"],
@@ -96,6 +96,28 @@ const RULES: [string, string, string, string][] = [
   ["sign-in: an outage is not a sign-out", "server/connectors/workos.ts", 'e.kind === "refused") return null', "true) return null"],
   ["queue: waits longer each time", QUEUE, "MINUTE * 2 ** job.tries / 2", "MINUTE / 2"],
   ["queue: a failed job is kept", QUEUE, "UPDATE jobs SET tries = tries + 1, next_at = ? WHERE id = ?", "DELETE FROM jobs WHERE ? AND id = ?"],
+  ["store: a smaller step undoes only itself", OPEN, "ROLLBACK TO step; RELEASE step", "RELEASE step"],
+  ["ai: an amount has to be one that was said", NOTE, "else if (same(v, amount)) return", "else return"],
+  ["ai: a number counts once", NOTE, "numbers.filter((n) => !used.has(n)), same", "numbers, same"],
+  ["ai: sums need the words for them", NOTE, "EACH.test(said) && Number", "Number"],
+  ["ai: only counts that were said", NOTE, "return how !== undefined;", "return true;"],
+  ["ai: money that wasn't used is mentioned", NOTE, "if (!used.has(n) && looksLikeMoney", "if (false && looksLikeMoney"],
+  ["ai: another currency is asked about", NOTE, "if (otherMoney(said, traced.from, k.currency))", "if (false)"],
+  ["ai: nothing from the future", NOTE, "else if (past && day > k.today)", "else if (false)"],
+  ["ai: a day has to be said", NOTE, "if (!SAID_DAY.test(said)) return today;", ""],
+  ["ai: weekdays are counted by the code", NOTE, "&& weekday(day) !== days[0])", "&& false)"],
+  ["ai: a new bill needs its date", NOTE, 'if (kind === "bill_new" && (', 'if (false && ('],
+  ["ai: a close bill name is a guess", NOTE, "sure: has(said, bill.name)", "sure: true"],
+  ["ai: a guess waits for a yes", TALK, 'if (["spent", "income", "pay"].includes(i.kind) || (i.kind === "bill_paid" && i.sure))', 'if (["spent", "income", "pay", "bill_paid"].includes(i.kind))'],
+  ["ai: long numbers are hidden", "server/ai/numbers.ts", '\\d{8,}/g, "(number hidden)")', '\\d{99,}/g, "(number hidden)")'],
+  ["ai: the same tap is answered once", TALK, "if (before) return before;", ""],
+  ["ai: two taps at the same moment", TALK, "let turn = this.busy.get(id);", "let turn = undefined as Promise<Message> | undefined;"],
+  ["ai: the memory being down is no fault", TALK, "      return [];\n    }\n  }", "      throw e;\n    }\n  }"],
+  ["ai: a refusal doesn't stop the rest", TALK, "if (!(e instanceof Refused)) throw e;", "throw e;"],
+  ["ai: Google only where it is allowed", CHAIN, "!(withoutGoogle && p.google)", "true"],
+  ["ai: the daily limit", "server/ai/meter.ts", "WHERE n < ? RETURNING", "WHERE ? RETURNING"],
+  ["ai: the limit per minute", CHAIN, "last.length >= p.perMinute || ", ""],
+  ["ai: a receipt in another currency", "server/ai/receipt.ts", "isCurrency(code) && code !== currency ? code : null", "null"],
 ];
 
 const root = join(import.meta.dirname, ".."), folder = mkdtempSync(join(tmpdir(), "pursetalk-break-"));
@@ -108,9 +130,9 @@ function copy(name: string): string {
   return dir;
 }
 
-const TESTS = ["money", "days", "plan", "request", "store", "wait", "safety", "simulate", "connectors"];
+const TESTS = ["money", "days", "plan", "request", "store", "wait", "safety", "simulate", "connectors", "ai"];
 /** The tests closest to a file. They run first; the others only run when these notice nothing. */
-const NEAR: [string, string[]][] = [["shared/", ["money", "days"]], ["server/engine/", ["plan", "request"]], ["server/db/", ["store", "wait", "safety"]], ["server/connectors/", ["connectors"]]];
+const NEAR: [string, string[]][] = [["shared/", ["money", "days"]], ["server/engine/", ["plan", "request"]], ["server/db/", ["store", "wait", "safety"]], ["server/connectors/", ["connectors"]], ["server/ai/", ["ai"]]];
 
 async function runFor(dir: string, file: string) {
   const near = NEAR.find(([start]) => file.startsWith(start))?.[1] ?? TESTS, first = await run(dir, near);
@@ -136,7 +158,7 @@ function run(dir: string, names: string[], all = false): Promise<{ failed: strin
 let missed = 0;
 try {
   const clean = await run(copy("unchanged"), TESTS, true);
-  if (clean.failed || clean.passed < 95) throw new Error(`The unchanged copy must pass first. Passed: ${clean.passed}. Failed: ${clean.failed}`);
+  if (clean.failed || clean.passed < 125) throw new Error(`The unchanged copy must pass first. Passed: ${clean.passed}. Failed: ${clean.failed}`);
   console.log(`Unchanged copy: ${clean.passed} tests pass. Now ${wanted.length} rules, one at a time.`);
   const queue = wanted.entries();
   await Promise.all([1, 2, 3].map(async () => {

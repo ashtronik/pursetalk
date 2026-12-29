@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { openDb } from "../server/db/open.ts";
+import { openDb, together } from "../server/db/open.ts";
 import { createUser, Purse, Refused } from "../server/db/store.ts";
 import { Clock, DAY, key, newPurse, person, samplePurse } from "./db.ts";
 
@@ -225,4 +225,19 @@ test("one person can never read or change another's money", () => {
   // Even a mistake in our own code can't tie one person's entry to another's bill: the database refuses it.
   db.prepare("INSERT INTO entries (user_id, created_at) VALUES (?, 1)").run(b.id);
   assert.throws(() => db.prepare("INSERT INTO versions (entry_id, user_id, change, name, amount, currency, day, bucket, category, cash, pay, bill_id, bill_due, rule, created_at) VALUES ((SELECT max(id) FROM entries), ?, 'add', 'x', 1, 'USD', '2026-12-29', 'bill', 'Bills', 0, 0, ?, '2027-01-01', '', 1)").run(b.id, a.bills["Rent"]!), /FOREIGN KEY/);
+});
+
+test("a smaller step that fails undoes only itself", () => {
+  const { db, purse } = newPurse();
+  together(db, () => {
+    purse.add(key(), [{ name: "Lunch", amount: 500 }]);
+    assert.throws(() => purse.add(key(), [{ name: "Tea", amount: 200 }, { name: "Cake", amount: -1 }]), Refused);
+    purse.add(key(), [{ name: "Bus", amount: 300 }]);
+  });
+  assert.deepEqual(purse.history().map((e) => e.name), ["Bus", "Lunch"]);
+  assert.throws(() => together(db, () => {
+    purse.add(key(), [{ name: "Taxi", amount: 900 }]);
+    throw new Error("the outer one fails");
+  }));
+  assert.equal(purse.history().length, 2);
 });
