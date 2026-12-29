@@ -1,0 +1,33 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24 # the oldest version package.json promises
+      - run: npm ci --no-audit --no-fund && npx playwright install --with-deps chromium # for the phone and data tests; remove if there is no `phone` script
+      - run: bash scripts/check.sh
+      - run: npm run break # every rule switched off once: a test has to notice
+  safari: # the same browser tests in WebKit, the engine inside Safari and every iPhone browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BROWSERS: webkit
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24 # the oldest version package.json promises
+      - run: npm ci --no-audit --no-fund && npx playwright install --with-deps webkit
+      - run: npm run build
+      - run: npm run data --if-present
+      - run: npm run phone
