@@ -4,7 +4,7 @@ import { backup, DatabaseSync } from "node:sqlite";
 import { together, type Db } from "./open.ts";
 
 const KEEP = 3;
-const OWNED = ["done", "requests", "versions", "entries", "moves", "balances", "bills", "goals", "trips"];
+const OWNED = ["sessions", "messages", "files", "jobs", "done", "requests", "versions", "entries", "moves", "balances", "bills", "goals", "trips"];
 
 /** Copies of the database, and the only way to delete a person, because a copy must never outlive them. */
 export class Backups {
@@ -36,6 +36,8 @@ export class Backups {
       together(this.db, () => {
         this.db.prepare("UPDATE users SET leaving = 1 WHERE id = ?").run(userId);
         for (const table of OWNED) this.db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId);
+        this.db.prepare("DELETE FROM sessions WHERE account_id IN (SELECT id FROM accounts WHERE user_id = ?)").run(userId);
+        this.db.prepare("DELETE FROM accounts WHERE user_id = ?").run(userId);
         this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
       });
       this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");

@@ -9,7 +9,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const PLAN = "server/engine/plan.ts", REQUEST = "server/engine/request.ts", STORE = "server/db/store.ts", OPEN = "server/db/open.ts", STEPS = "server/db/migrations.ts", BACKUP = "server/db/backup.ts", MONEY = "shared/money.ts", DAYS = "shared/days.ts";
+const PLAN = "server/engine/plan.ts", REQUEST = "server/engine/request.ts", STORE = "server/db/store.ts", OPEN = "server/db/open.ts", STEPS = "server/db/migrations.ts", BACKUP = "server/db/backup.ts", HTTP = "server/connectors/http.ts", VOICE = "server/connectors/deepgram.ts", LOCK = "server/connectors/lock.ts", QUEUE = "server/connectors/queue.ts", MONEY = "shared/money.ts", DAYS = "shared/days.ts";
 
 /** What is switched off, in which file, the exact code, and what replaces it. */
 const RULES: [string, string, string, string][] = [
@@ -85,6 +85,17 @@ const RULES: [string, string, string, string][] = [
   ["backup: only the newest are kept", BACKUP, "slice(0, -KEEP)", "slice(0, 0)"],
   ["backup: only the app can read them", BACKUP, "    chmodSync(draft, 0o600);\n", "    chmodSync(draft, 0o644);\n"],
   ["backup: copies wait for a deletion", BACKUP, "this.line.then(work)", "work()"],
+  ["services: a refusal isn't asked again", HTTP, '(e.kind !== "busy" && e.kind !== "offline")', "false"],
+  ["services: a time limit for the whole answer", HTTP, "{ ...init, signal }", "init"],
+  ["services: an answer that is too large", HTTP, "if (size > most)", "if (false)"],
+  ["services: faults keep private words out", HTTP, "super(`${service}: ${kind}", "super(`${body}${service}: ${kind}"],
+  ["voice: a clip that lost its end", VOICE, "bytes.length / SECOND >= text.length / FASTEST", "true"],
+  ["memory: one space for each person", "server/connectors/pinecone.ts", "/^[a-z0-9-]{1,64}$/.test(space)", "true"],
+  ["box: a repeated upload is one file", "server/connectors/box.ts", "|| e.status !== 409", "|| e.status !== 418"],
+  ["files: tied to their own place", LOCK, "iv).setAAD(Buffer.from(name))", 'iv).setAAD(Buffer.from("x"))'],
+  ["sign-in: an outage is not a sign-out", "server/connectors/workos.ts", 'e.kind === "refused") return null', "true) return null"],
+  ["queue: waits longer each time", QUEUE, "MINUTE * 2 ** job.tries / 2", "MINUTE / 2"],
+  ["queue: a failed job is kept", QUEUE, "UPDATE jobs SET tries = tries + 1, next_at = ? WHERE id = ?", "DELETE FROM jobs WHERE ? AND id = ?"],
 ];
 
 const root = join(import.meta.dirname, ".."), folder = mkdtempSync(join(tmpdir(), "pursetalk-break-"));
@@ -97,10 +108,19 @@ function copy(name: string): string {
   return dir;
 }
 
-/** Runs the tests of the rules. `all` waits for every test; otherwise it stops at the first one that fails. */
-function run(dir: string, all = false): Promise<{ failed: string | null; passed: number }> {
+const TESTS = ["money", "days", "plan", "request", "store", "wait", "safety", "simulate", "connectors"];
+/** The tests closest to a file. They run first; the others only run when these notice nothing. */
+const NEAR: [string, string[]][] = [["shared/", ["money", "days"]], ["server/engine/", ["plan", "request"]], ["server/db/", ["store", "wait", "safety"]], ["server/connectors/", ["connectors"]]];
+
+async function runFor(dir: string, file: string) {
+  const near = NEAR.find(([start]) => file.startsWith(start))?.[1] ?? TESTS, first = await run(dir, near);
+  return first.failed ? first : run(dir, TESTS.filter((t) => !near.includes(t)));
+}
+
+/** Runs tests. `all` waits for every one; otherwise it stops at the first that fails. */
+function run(dir: string, names: string[], all = false): Promise<{ failed: string | null; passed: number }> {
   return new Promise((done, fail) => {
-    const files = ["money", "days", "plan", "request", "store", "wait", "safety", "simulate"].map((f) => `tests/${f}.test.ts`);
+    const files = names.map((f) => `tests/${f}.test.ts`);
     const p = spawn(process.execPath, ["--test", "--test-reporter=tap", "--test-concurrency=2", "--test-timeout=30000", ...files], { cwd: dir, stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     const first = () => /^not ok \d+ - (.*)$/m.exec(out)?.[1] ?? null;
@@ -115,8 +135,8 @@ function run(dir: string, all = false): Promise<{ failed: string | null; passed:
 
 let missed = 0;
 try {
-  const clean = await run(copy("unchanged"), true);
-  if (clean.failed || clean.passed < 60) throw new Error(`The unchanged copy must pass first. Passed: ${clean.passed}. Failed: ${clean.failed}`);
+  const clean = await run(copy("unchanged"), TESTS, true);
+  if (clean.failed || clean.passed < 95) throw new Error(`The unchanged copy must pass first. Passed: ${clean.passed}. Failed: ${clean.failed}`);
   console.log(`Unchanged copy: ${clean.passed} tests pass. Now ${wanted.length} rules, one at a time.`);
   const queue = wanted.entries();
   await Promise.all([1, 2, 3].map(async () => {
@@ -128,7 +148,7 @@ try {
         continue;
       }
       writeFileSync(path, code.replace(from, () => to));
-      const { failed } = await run(dir);
+      const { failed } = await runFor(dir, file);
       // A test file that can't run at all proves nothing: the replacement itself is broken.
       const why = failed === null ? "switched off, and no test noticed" : failed.endsWith(".ts") ? `the changed code can't run (${failed})` : null;
       if (why) missed++;

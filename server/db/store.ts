@@ -24,6 +24,7 @@ export interface NewUser {
   balance: number;
   waitMinutes: number;
   demo: boolean;
+  name?: string;
 }
 
 export interface NewEntry {
@@ -92,8 +93,8 @@ export function createUser(db: Db, u: NewUser, clock: () => number = Date.now): 
   if (!isCurrency(u.currency) || !isZone(u.zone) || !isWait(u.waitMinutes)) throw bad("Currency, time zone or wait length is not known.");
   const now = clock(), today = localDay(now, u.zone), payday = futurePayday(u.payday, today), balance = money(u.balance, u.currency, 0), country = words(u.country, 40, "Country");
   return together(db, () => {
-    const id = Number(db.prepare("INSERT INTO users (created_at, currency, country, zone, payday, wait_minutes, demo, file_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(now, u.currency, country, u.zone, payday, u.waitMinutes, u.demo ? 1 : 0, randomBytes(32)).lastInsertRowid);
+    const id = Number(db.prepare("INSERT INTO users (created_at, currency, country, zone, payday, wait_minutes, demo, file_key, name, space) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(now, u.currency, country, u.zone, payday, u.waitMinutes, u.demo ? 1 : 0, randomBytes(32), maybe(u.name, 40, "Your name"), randomBytes(16).toString("hex")).lastInsertRowid);
     db.prepare("INSERT INTO balances (user_id, created_at, amount, currency, day, after_entry) VALUES (?, ?, ?, ?, ?, 0)").run(id, now, balance, u.currency, today);
     return id;
   });

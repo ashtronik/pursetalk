@@ -81,4 +81,46 @@ CREATE INDEX moves_goal ON moves (user_id, goal_id);
 CREATE INDEX balances_user ON balances (user_id, id);
 ${["entries", "versions", "moves", "balances"].map(grows).join("")}
 `,
+  // Sign-in, talking and files. "space" is the person's random name at Pinecone and Box, so those never learn who they are.
+  `
+ALTER TABLE users ADD COLUMN name TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN space TEXT NOT NULL DEFAULT '';
+UPDATE users SET space = lower(hex(randomblob(16)));
+CREATE UNIQUE INDEX users_space ON users (space);
+
+CREATE TABLE accounts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, workos_id TEXT NOT NULL UNIQUE, email TEXT NOT NULL, name TEXT NOT NULL,
+  user_id INTEGER UNIQUE REFERENCES users (id)
+) STRICT;
+
+CREATE TABLE sessions (
+  token BLOB PRIMARY KEY, created_at INTEGER NOT NULL, account_id INTEGER REFERENCES accounts (id), user_id INTEGER REFERENCES users (id),
+  workos_session TEXT, refresh TEXT, checked_at INTEGER NOT NULL, CHECK ((account_id IS NULL) <> (user_id IS NULL))
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE logins (state BLOB PRIMARY KEY, created_at INTEGER NOT NULL, verifier TEXT NOT NULL) STRICT, WITHOUT ROWID;
+
+CREATE TABLE messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ${PERSON}, created_at INTEGER NOT NULL, key TEXT NOT NULL,
+  who TEXT NOT NULL CHECK (who IN ('me', 'app')), text TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}', UNIQUE (user_id, key, who)
+) STRICT;
+
+CREATE TABLE files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ${PERSON}, created_at INTEGER NOT NULL, name TEXT NOT NULL UNIQUE, type TEXT NOT NULL, entry_id INTEGER, box_id TEXT, locked BLOB,
+  CHECK ((box_id IS NULL) <> (locked IS NULL)), FOREIGN KEY (user_id, entry_id) REFERENCES entries (user_id, id)
+) STRICT;
+
+CREATE TABLE jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER REFERENCES users (id), created_at INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL,
+  tries INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE uses (day TEXT NOT NULL, what TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, what)) STRICT, WITHOUT ROWID;
+
+CREATE INDEX messages_user ON messages (user_id, id);
+CREATE INDEX files_user ON files (user_id);
+CREATE INDEX jobs_due ON jobs (next_at);
+CREATE INDEX sessions_user ON sessions (user_id);
+CREATE INDEX sessions_account ON sessions (account_id);
+`,
 ];

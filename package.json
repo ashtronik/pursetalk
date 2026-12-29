@@ -16,6 +16,7 @@
     "test": "node --test \"tests/**/*.test.ts\"",
     "break": "node scripts/break.ts",
     "smoke": "node scripts/smoke.ts",
+    "live": "node scripts/live.ts",
     "phone": "node scripts/phone-taps.mjs http://localhost:4173 --serve \"npm run preview\"",
     "preview": "PORT=4173 DATA_DIR=:memory: node server/main.ts"
   },
