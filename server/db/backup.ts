@@ -10,35 +10,41 @@ const OWNED = ["sessions", "messages", "files", "jobs", "done", "requests", "ver
 export class Backups {
   private line: Promise<unknown> = Promise.resolve();
   private readonly db: Db;
-  private readonly dir: string;
+  private readonly dir: string | null;
   private readonly clock: () => number;
 
-  constructor(db: Db, dir: string, clock: () => number = Date.now) {
+  /** Without a folder there are no copies, only deletion. */
+  constructor(db: Db, dir: string | null, clock: () => number = Date.now) {
     this.db = db;
     this.dir = dir;
     this.clock = clock;
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (dir !== null) mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
 
   /** Oldest first. */
   list(): string[] {
-    return readdirSync(this.dir).filter((f) => f.endsWith(".db")).sort().map((f) => join(this.dir, f));
+    const { dir } = this;
+    return dir === null ? [] : readdirSync(dir).filter((f) => f.endsWith(".db")).sort().map((f) => join(dir, f));
   }
 
   make(): Promise<string> {
     return this.inTurn(() => this.copy());
   }
 
-  /** Deletes a person from the file, its log and every copy, then makes a fresh copy without them. */
-  forget(userId: number): Promise<string> {
+  /** Deletes people from the file, its log and every copy, then makes a fresh copy without them. `also` happens in the same step, just before. */
+  forget(userIds: number[], also: () => void = () => undefined): Promise<string> {
     return this.inTurn(() => {
-      for (const f of readdirSync(this.dir)) rmSync(join(this.dir, f), { force: true });
+      if (this.dir !== null) for (const f of readdirSync(this.dir)) rmSync(join(this.dir, f), { force: true });
       together(this.db, () => {
-        this.db.prepare("UPDATE users SET leaving = 1 WHERE id = ?").run(userId);
-        for (const table of OWNED) this.db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId);
-        this.db.prepare("DELETE FROM sessions WHERE account_id IN (SELECT id FROM accounts WHERE user_id = ?)").run(userId);
-        this.db.prepare("DELETE FROM accounts WHERE user_id = ?").run(userId);
-        this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+        also();
+        for (const id of userIds) {
+          const run = (sql: string) => this.db.prepare(sql).run(id);
+          run("UPDATE users SET leaving = 1 WHERE id = ?");
+          for (const table of OWNED) run(`DELETE FROM ${table} WHERE user_id = ?`);
+          run("DELETE FROM sessions WHERE account_id IN (SELECT id FROM accounts WHERE user_id = ?)");
+          run("DELETE FROM accounts WHERE user_id = ?");
+          run("DELETE FROM users WHERE id = ?");
+        }
       });
       this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
       return this.copy();
@@ -54,6 +60,7 @@ export class Backups {
 
   /** Writes under another name first, so a half-written copy is never mistaken for a good one. */
   private async copy(): Promise<string> {
+    if (this.dir === null) return "";
     const last = this.list().at(-1), n = last ? Number(/-(\d+)\.db$/.exec(last)?.[1]) + 1 : 1;
     const stamp = new Date(this.clock()).toISOString().slice(0, 19).replaceAll(":", "");
     const file = join(this.dir, `purse-${stamp}-${String(n).padStart(6, "0")}.db`), draft = file + ".part";

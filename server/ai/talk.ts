@@ -24,18 +24,21 @@ export class Talk {
     this.help = help;
   }
 
-  /** The same key again gives the first answer, also while the first is still being worked on. */
-  hear(purse: Purse, key: string, said: string, withoutGoogle = false): Promise<Message> {
+  /**
+   * `spend` counts one message against the person's limit, and returns how to give it back. The same key again gives the
+   * first answer, also while the first is still being worked on.
+   */
+  hear(purse: Purse, key: string, said: string, withoutGoogle = false, spend: () => () => void = () => () => undefined): Promise<Message> {
     const id = `${purse.id}:${key}`;
     let turn = this.busy.get(id);
     if (!turn) {
-      turn = this.turn(purse, key, said, withoutGoogle).finally(() => this.busy.delete(id));
+      turn = this.turn(purse, key, said, withoutGoogle, spend).finally(() => this.busy.delete(id));
       this.busy.set(id, turn);
     }
     return turn;
   }
 
-  private async turn(purse: Purse, key: string, said: string, withoutGoogle: boolean): Promise<Message> {
+  private async turn(purse: Purse, key: string, said: string, withoutGoogle: boolean, spend: () => () => void): Promise<Message> {
     const before = purse.reply(key);
     if (before) return before;
     const words = hide(said.replace(/\s+/g, " ").trim()).slice(0, 1000), last = purse.messages(1)[0];
@@ -44,9 +47,15 @@ export class Talk {
     const open = last?.who === "app" && last.data.open && purse.now() - last.at < STILL_OPEN ? last.data.open : null;
     const quick = open && quickAnswer(open, words, known);
     if (quick) return this.apply(purse, key, words, quick, "code");
-    known.past = await this.alike(purse, words);
-    const { value, by } = await this.help.chain.ask({ system: prompt(known), text: words }, withoutGoogle, (answer) => check(words, answer, known));
-    return this.apply(purse, key, words, value, by);
+    const giveBack = spend();
+    try {
+      known.past = await this.alike(purse, words);
+      const { value, by } = await this.help.chain.ask({ system: prompt(known), text: words }, withoutGoogle, (answer) => check(words, answer, known));
+      return this.apply(purse, key, words, value, by);
+    } catch (e) {
+      giveBack();
+      throw e;
+    }
   }
 
   /** Earlier wants like this one. If the memory is down there is simply no reminder. */

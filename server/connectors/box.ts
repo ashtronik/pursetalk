@@ -33,14 +33,14 @@ export function openBox(c: Config) {
   }
 
   return {
-    async save(space: string, name: string, locked: Uint8Array): Promise<string> {
+    save: async (space: string, name: string, locked: Uint8Array): Promise<string> => {
       safeSpace(space);
       const parent = await folder(space, () => folder(FOLDER, () => Promise.resolve("0"))), form = new FormData();
       form.append("attributes", JSON.stringify({ name, parent: { id: parent } })); // Box wants the description first
       form.append("file", new Blob([Buffer.from(locked)]), name);
       return made(call("box", at("/upload/files/content"), { method: "POST", body: form }, { limit: 20_000 }), "entries", 0, "id");
     },
-    async read(id: string): Promise<Buffer> {
+    read: async (id: string): Promise<Buffer> => {
       if (!/^\w+$/.test(id)) throw new Error("That is not a file.");
       return (await call("box", at(`/2.0/files/${id}/content`), {}, { limit: 20_000 })).bytes;
     },

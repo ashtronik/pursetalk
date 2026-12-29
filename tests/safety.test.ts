@@ -88,7 +88,7 @@ test("delete my data leaves nothing on the disk: not in the file, its log or any
   assert.equal(secret.length, 32);
   for (const m of marks) assert.ok(holding(dir, m).length >= 2, "before: in the file and in the backup, so this search can find it");
   const kept = JSON.stringify(b.purse.everything());
-  await backups.forget(a.id);
+  await backups.forget([a.id]);
   for (const m of marks) assert.deepEqual(holding(dir, m), [], `still on the disk: ${typeof m === "string" ? m : "the file key"}`);
   assert.throws(() => a.purse.plan(), (e: unknown) => e instanceof Refused && e.code === "not-found");
   assert.equal(JSON.stringify(b.purse.everything()), kept, "nobody else is touched");
@@ -100,6 +100,6 @@ test("delete my data leaves nothing on the disk: not in the file, its log or any
 test("deleting during a backup doesn't leave a copy behind", async (t) => {
   const dir = folder(t), clock = new Clock(), db = openDb(join(dir, "purse.db")), backups = new Backups(db, join(dir, "backups"), clock.read), { id, purse } = samplePurse({}, db, clock);
   purse.add(key(), Array.from({ length: 50 }, (_, n) => ({ name: `OTTER ${n}`, amount: 1 })));
-  await Promise.all([backups.make(), backups.make(), backups.forget(id)]);
+  await Promise.all([backups.make(), backups.make(), backups.forget([id])]);
   assert.deepEqual(holding(dir, "OTTER"), []);
 });

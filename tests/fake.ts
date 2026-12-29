@@ -10,7 +10,7 @@ export interface Seen {
   body: Buffer;
 }
 type Answer = { status?: number; body?: string | Uint8Array; type?: string; wait?: number; cut?: boolean; hang?: boolean };
-export type Reply = Answer | ((seen: Seen) => Answer);
+export type Reply = Answer | ((seen: Seen) => Answer | Promise<Answer>);
 
 /** A real web server on this computer that stands in for the outside services and misbehaves when a test tells it to. */
 export class Fake {
@@ -38,13 +38,13 @@ export class Fake {
       const seen: Seen = { method: req.method ?? "", path: decodeURIComponent(req.url ?? ""), type: req.headers["content-type"] ?? "", body: Buffer.concat(parts) };
       this.seen.push(seen);
       const plan = this.plans.find((p) => `${seen.method} ${seen.path}`.includes(p.match)), next = plan && (plan.replies.length > 1 ? plan.replies.shift() : plan.replies[0]);
-      const a: Answer = next === undefined ? { status: 404, body: "no such address" } : typeof next === "function" ? next(seen) : next;
-      setTimeout(() => {
+      const answer = next === undefined ? { status: 404, body: "no such address" } : typeof next === "function" ? next(seen) : next;
+      void Promise.resolve(answer).then((a: Answer) => setTimeout(() => {
         if (a.cut) return void res.destroy();
         res.writeHead(a.status ?? 200, { "content-type": a.type ?? "application/json" });
         if (a.hang) return void res.write("{"); // starts to answer and never finishes
         res.end(a.body ?? "{}");
-      }, a.wait ?? 0);
+      }, a.wait ?? 0));
     });
   };
 }

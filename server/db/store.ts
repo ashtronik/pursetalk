@@ -5,6 +5,7 @@ import { decimals, format, isCurrency, LARGEST_MAJOR, relabel } from "../../shar
 import { billState, free, makePlan, type Plan } from "../engine/plan.ts";
 import type { Unclear } from "../ai/note.ts";
 import { decide, isWait, next, type Decision } from "../engine/request.ts";
+import { lock, unlock } from "../connectors/lock.ts";
 import type { Action, Bill, Bucket, Entry, Goal, Money, RequestStatus, Trip } from "../engine/types.ts";
 import { together, type Db } from "./open.ts";
 
@@ -211,6 +212,17 @@ export class Purse {
   waiting(): (RequestRow & { ready: boolean }) | null {
     const found = this.row("SELECT * FROM requests WHERE user_id = :me AND status = 'waiting'"), r = found && toRequest(found, this.user().currency);
     return r ? { ...r, ready: this.clock() >= r.endsAt! } : null;
+  }
+
+  /** The want on the table: asked, not decided, not waiting. */
+  asking(): RequestRow | null {
+    const r = this.row("SELECT * FROM requests WHERE user_id = :me AND status = 'open' ORDER BY id DESC LIMIT 1");
+    return r ? toRequest(r, this.user().currency) : null;
+  }
+
+  request(id: number): RequestRow {
+    const r = this.found(this.row("SELECT * FROM requests WHERE user_id = :me AND id = ?", id));
+    return toRequest(r, this.user().currency);
   }
 
   /** What the person decided before, newest first. */
@@ -453,6 +465,37 @@ export class Purse {
 
   removeTrip = (key: string, id: number): void => this.hide(key, "trips", id);
   restoreTrip = (key: string, id: number): void => this.show(key, "trips", id);
+
+  // Files
+
+  private fileKey = () => this.row("SELECT file_key FROM users WHERE id = :me")!["file_key"] as Uint8Array;
+
+  /** Writes a receipt down and keeps its picture, locked with the person's own key. It stays here until Box has it. */
+  addReceipt(key: string, e: NewEntry, picture: { type: string; bytes: Uint8Array }): { entryId: number; fileId: number } {
+    return this.once(key, ["addReceipt", e, picture.type], () => {
+      const m = this.money(), entryId = this.addOne(e, m), name = `${randomBytes(16).toString("hex")}.locked`;
+      const fileId = this.run("INSERT INTO files (user_id, created_at, name, type, entry_id, locked) VALUES (:me, ?, ?, ?, ?, ?)", this.clock(), name, picture.type, entryId, lock(this.fileKey(), name, picture.bytes));
+      return { entryId, fileId };
+    });
+  }
+
+  /** A locked file that Box doesn't have yet. */
+  waitingFile(id: number): { name: string; locked: Uint8Array } | undefined {
+    return this.row("SELECT name, locked FROM files WHERE user_id = :me AND id = ? AND locked IS NOT NULL", id) as { name: string; locked: Uint8Array } | undefined;
+  }
+
+  fileMoved(id: number, boxId: string): void {
+    this.run("UPDATE files SET box_id = ?, locked = NULL WHERE user_id = :me AND id = ?", boxId, id);
+  }
+
+  withFiles = (): Set<number> => new Set(this.rows("SELECT entry_id FROM files WHERE user_id = :me").map((r) => r["entry_id"] as number));
+
+  /** The opened picture of an entry. `fetch` gets it from Box. */
+  async file(entryId: number, fetch: (boxId: string) => Promise<Uint8Array>): Promise<{ type: string; bytes: Buffer }> {
+    const f = this.found(this.row("SELECT * FROM files WHERE user_id = :me AND entry_id = ?", entryId)), key = this.fileKey();
+    const locked = (f["locked"] as Uint8Array | null) ?? (await fetch(f["box_id"] as string));
+    return { type: f["type"] as string, bytes: unlock(key, f["name"] as string, locked) };
+  }
 
   // Settings
 

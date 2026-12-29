@@ -9,7 +9,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const PLAN = "server/engine/plan.ts", REQUEST = "server/engine/request.ts", STORE = "server/db/store.ts", OPEN = "server/db/open.ts", STEPS = "server/db/migrations.ts", BACKUP = "server/db/backup.ts", HTTP = "server/connectors/http.ts", VOICE = "server/connectors/deepgram.ts", LOCK = "server/connectors/lock.ts", QUEUE = "server/connectors/queue.ts", NOTE = "server/ai/note.ts", CHAIN = "server/ai/chain.ts", TALK = "server/ai/talk.ts", MONEY = "shared/money.ts", DAYS = "shared/days.ts";
+const PLAN = "server/engine/plan.ts", REQUEST = "server/engine/request.ts", STORE = "server/db/store.ts", OPEN = "server/db/open.ts", STEPS = "server/db/migrations.ts", BACKUP = "server/db/backup.ts", HTTP = "server/connectors/http.ts", VOICE = "server/connectors/deepgram.ts", LOCK = "server/connectors/lock.ts", QUEUE = "server/connectors/queue.ts", NOTE = "server/ai/note.ts", CHAIN = "server/ai/chain.ts", TALK = "server/ai/talk.ts", APP = "server/app.ts", PEOPLE = "server/people.ts", PICTURES = "server/routes/pictures.ts", MONEY = "shared/money.ts", DAYS = "shared/days.ts";
 
 /** What is switched off, in which file, the exact code, and what replaces it. */
 const RULES: [string, string, string, string][] = [
@@ -52,7 +52,8 @@ const RULES: [string, string, string, string][] = [
   ["want: taking needs to fit", REQUEST, "now.fits ?", "true ?"],
   ["store: the same tap counts once", STORE, "      if (before) {", "      if (before && !key) {"],
   ["store: a key can't be used for something else", STORE, "if (!print.equals(before[\"what\"] as Uint8Array))", "if (false)"],
-  ["store: rows belong to one person, reading", STORE, "SELECT * FROM requests WHERE user_id = :me AND id = ?", "SELECT * FROM requests WHERE (user_id = :me OR 1) AND id = ?"],
+  ["store: rows belong to one person, reading", STORE, 'const found = this.row("SELECT * FROM requests WHERE user_id = :me AND id', 'const found = this.row("SELECT * FROM requests WHERE (user_id = :me OR 1) AND id'],
+  ["store: rows belong to one person, a want", STORE, 'this.found(this.row("SELECT * FROM requests WHERE user_id = :me AND', 'this.found(this.row("SELECT * FROM requests WHERE (user_id = :me OR 1) AND'],
   ["store: rows belong to one person, changing", STORE, "SELECT id FROM ${table} WHERE user_id = :me AND id = ? AND deleted_at IS NULL", "SELECT id FROM ${table} WHERE (user_id = :me OR 1) AND id = ? AND deleted_at IS NULL"],
   ["store: rows belong to one person, putting back", STORE, "SELECT id FROM ${table} WHERE user_id = :me AND id = ?`, id) ?? undefined);\n      this.run", "SELECT id FROM ${table} WHERE (user_id = :me OR 1) AND id = ?`, id) ?? undefined);\n      this.run"],
   ["store: whole amounts only", STORE, "!Number.isSafeInteger(value) || ", ""],
@@ -80,7 +81,7 @@ const RULES: [string, string, string, string][] = [
   ["file: links between people are refused", OPEN, "PRAGMA foreign_keys = ON", "PRAGMA foreign_keys = OFF"],
   ["file: history can't be changed", STEPS, "${table}_no_change BEFORE UPDATE ON ${table} BEGIN", "${table}_no_change BEFORE UPDATE ON ${table} WHEN 0 BEGIN"],
   ["file: history can't be deleted", STEPS, "WHERE id = OLD.user_id) IS NOT 1", "WHERE id = OLD.user_id) IS 5"],
-  ["backup: old copies go when a person leaves", BACKUP, "      for (const f of readdirSync(this.dir)) rmSync(join(this.dir, f), { force: true });\n", ""],
+  ["backup: old copies go when a person leaves", BACKUP, "      if (this.dir !== null) for (const f of readdirSync(this.dir)) rmSync(join(this.dir, f), { force: true });\n", ""],
   ["backup: the log is emptied when a person leaves", BACKUP, '      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");\n', ""],
   ["backup: only the newest are kept", BACKUP, "slice(0, -KEEP)", "slice(0, 0)"],
   ["backup: only the app can read them", BACKUP, "    chmodSync(draft, 0o600);\n", "    chmodSync(draft, 0o644);\n"],
@@ -118,6 +119,44 @@ const RULES: [string, string, string, string][] = [
   ["ai: the daily limit", "server/ai/meter.ts", "WHERE n < ? RETURNING", "WHERE ? RETURNING"],
   ["ai: the limit per minute", CHAIN, "last.length >= p.perMinute || ", ""],
   ["ai: a receipt in another currency", "server/ai/receipt.ts", "isCurrency(code) && code !== currency ? code : null", "null"],
+  ["sign-in: only the browser that started", PEOPLE, "if (!same || !login", "if (!login"],
+  ["sign-in: works once", PEOPLE, "DELETE FROM logins WHERE state = ? RETURNING created_at, verifier", "SELECT created_at, verifier FROM logins WHERE state = ?"],
+  ["sign-in: in time", PEOPLE, " || this.clock() - login.created_at > LOGIN_LIFE", ""],
+  ["sign-in: the token is not stored as it is", PEOPLE, 'createHash("sha256").update(token).digest()', "Buffer.from(token)"],
+  ["sign-in: asked again after an hour", PEOPLE, "> ASK_AGAIN &&", "> 1e15 &&"],
+  ["sign-in: an outage signs nobody out", PEOPLE, "return this.clock() - checked < WITHOUT_ANSWER;", "return false;"],
+  ["sign-in: an outage doesn't last for ever", PEOPLE, "return this.clock() - checked < WITHOUT_ANSWER;", "return true;"],
+  ["sign-in: tabs share one question", PEOPLE, "let asked = this.asking.get(id);", "let asked = undefined as Promise<boolean> | undefined;"],
+  ["sign-in: one purse for each person", PEOPLE, 'if (typeof there === "number") return there;', ""],
+  ["sign-out: ends the session", PEOPLE, "    this.close(s.token);\n    return s.workosSession", "    return s.workosSession"],
+  ["demo: over after a day", PEOPLE, "> DEMO_LIFE ? null", "> 1e15 ? null"],
+  ["demo: cleared after a day", PEOPLE, "if (old.length) await this.backups", "if (old.length > 1e9) await this.backups"],
+  ["demo: only samples", APP, "if (u.demo) throw new No(403", "if (u.demo && !u.demo) throw new No(403"],
+  ["delete: what is down is finished later", PEOPLE, 'jobs.push(this.queue.add("forget-sign-in"', 'if (!this.workos.ready) jobs.push(this.queue.add("forget-sign-in"'],
+  ["delete: the memory too", PEOPLE, 'jobs.push(this.queue.add("forget-memory"', 'if (!this.workos.ready) jobs.push(this.queue.add("forget-memory"'],
+  ["delete: has to be confirmed", APP, '["confirm"] !== "DELETE"', '["confirm"] === undefined'],
+  ["web: other sites are refused", APP, "if (!from || !URL.canParse(from)", "if (false && !URL.canParse(from!)"],
+  ["web: the cookie is out of reach for scripts", APP, "httpOnly: true", "httpOnly: false"],
+  ["web: nothing is kept by the browser", APP, 'app.use("/api/*", async (c: Context, next) => {\n    c.header("Cache-Control", "no-store");', 'app.use("/api/*", async (c: Context, next) => {'],
+  ["limits: messages of a visitor", APP, "|| !meter.take(...talkKey(p), limit)", "|| !meter.take(...talkKey(p), 1e9)"],
+  ["limits: a failed message is given back", TALK, "      giveBack();\n", ""],
+  ["limits: demos from one address", APP, "if (!demos.ok(address(c))) throw tooMany();", ""],
+  ["limits: speech for one address", APP, "clips.ok(address(c)) && ", ""],
+  ["limits: taps in a day", APP, "p.user().demo ? TAPS.demo : TAPS.member))", "1e9))"],
+  ["limits: sample readings", APP, "if (!known && u.demo && !talks.ok(address(c))) throw tooMany();", ""],
+  ["regions: the country", "server/ai/region.ts", "CLOSED.has(country)", "false"],
+  ["regions: the time zone", "server/ai/region.ts", "|| !OPEN.has(zone)", ""],
+  ["regions: unknown is closed", "server/ai/region.ts", "!isCountry(country) || ", ""],
+  ["voice: heard once for each tap", APP, "if (p.reply(key)) return c.json(state(p, s, meter));\n    if (meter.used", "if (meter.used"],
+  ["voice: not too long", APP, "if (seconds > LONGEST)", "if (seconds > 1e9)"],
+  ["voice: only sound", APP, "if (!SOUNDS.test(type))", "if (false)"],
+  ["voice: spoken once", "server/routes/voice.ts", "this.clips.set(text, clip);", ""],
+  ["receipts: the bytes decide", PICTURES, 'text.startsWith("%PDF-") ? "application/pdf" : null', '"application/pdf"'],
+  ["receipts: only the owner's picture", PICTURES, "d.userId === userId && this.clock()", "this.clock()"],
+  ["receipts: locked before Box", STORE, "lock(this.fileKey(), name, picture.bytes)", "Buffer.from(picture.bytes)"],
+  ["receipts: only the owner opens one", STORE, "SELECT * FROM files WHERE user_id = :me AND entry_id = ?", "SELECT * FROM files WHERE :me AND entry_id = ?"],
+  ["receipts: a PDF is only downloaded", APP, 'f.type === "application/pdf" ?', "f.type === undefined ?"],
+  ["receipts: a file has no rights", APP, `contentSecurityPolicy: { defaultSrc: ["'none'"], sandbox: [] }`, "contentSecurityPolicy: {}"],
 ];
 
 const root = join(import.meta.dirname, ".."), folder = mkdtempSync(join(tmpdir(), "pursetalk-break-"));
@@ -130,9 +169,9 @@ function copy(name: string): string {
   return dir;
 }
 
-const TESTS = ["money", "days", "plan", "request", "store", "wait", "safety", "simulate", "connectors", "ai"];
+const TESTS = ["money", "days", "plan", "request", "store", "wait", "safety", "simulate", "connectors", "ai", "api", "attack"];
 /** The tests closest to a file. They run first; the others only run when these notice nothing. */
-const NEAR: [string, string[]][] = [["shared/", ["money", "days"]], ["server/engine/", ["plan", "request"]], ["server/db/", ["store", "wait", "safety"]], ["server/connectors/", ["connectors"]], ["server/ai/", ["ai"]]];
+const NEAR: [string, string[]][] = [["shared/", ["money", "days"]], ["server/engine/", ["plan", "request"]], ["server/db/", ["store", "wait", "safety"]], ["server/connectors/", ["connectors"]], ["server/ai/", ["ai"]], ["server/", ["api", "attack"]]];
 
 async function runFor(dir: string, file: string) {
   const near = NEAR.find(([start]) => file.startsWith(start))?.[1] ?? TESTS, first = await run(dir, near);
@@ -158,10 +197,10 @@ function run(dir: string, names: string[], all = false): Promise<{ failed: strin
 let missed = 0;
 try {
   const clean = await run(copy("unchanged"), TESTS, true);
-  if (clean.failed || clean.passed < 125) throw new Error(`The unchanged copy must pass first. Passed: ${clean.passed}. Failed: ${clean.failed}`);
+  if (clean.failed || clean.passed < 155) throw new Error(`The unchanged copy must pass first. Passed: ${clean.passed}. Failed: ${clean.failed}`);
   console.log(`Unchanged copy: ${clean.passed} tests pass. Now ${wanted.length} rules, one at a time.`);
   const queue = wanted.entries();
-  await Promise.all([1, 2, 3].map(async () => {
+  await Promise.all([1, 2, 3, 4].map(async () => {
     for (const [n, [name, file, from, to]] of queue) {
       const dir = copy(String(n)), path = join(dir, file), code = readFileSync(path, "utf8"), found = code.split(from).length - 1;
       if (found !== 1) {

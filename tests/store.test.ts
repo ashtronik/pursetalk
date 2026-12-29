@@ -216,7 +216,7 @@ test("one person can never read or change another's money", () => {
     ["editBill", () => b.purse.editBill(key(), a.bills["Rent"]!, { name: "x", amount: 1, nextDue: "2027-01-01", kind: "bill" })], ["removeBill", () => b.purse.removeBill(key(), a.bills["Rent"]!)], ["restoreBill", () => b.purse.restoreBill(key(), a.bills["Rent"]!)],
     ["moveSavings", () => b.purse.moveSavings(key(), a.goal, 1)], ["editGoal", () => b.purse.editGoal(key(), a.goal, { name: "x", target: 1 })], ["removeGoal", () => b.purse.removeGoal(key(), a.goal)], ["restoreGoal", () => b.purse.restoreGoal(key(), a.goal)],
     ["editTrip", () => b.purse.editTrip(key(), a.market, { name: "x", items: "", amount: 1 })], ["finishTrip", () => b.purse.finishTrip(key(), a.market, 1)], ["removeTrip", () => b.purse.removeTrip(key(), a.market)], ["restoreTrip", () => b.purse.restoreTrip(key(), a.market)],
-    ["add to a trip", () => b.purse.add(key(), [{ name: "x", amount: 1, tripId: a.market }])], ["add to a bill", () => b.purse.add(key(), [{ name: "x", amount: 1, billId: a.bills["Rent"]! }])],
+    ["add to a trip", () => b.purse.add(key(), [{ name: "x", amount: 1, tripId: a.market }])], ["add to a bill", () => b.purse.add(key(), [{ name: "x", amount: 1, billId: a.bills["Rent"]! }])], ["request", () => b.purse.request(want)],
   ];
   for (const [name, attempt] of tries) assert.throws(attempt, refused("not-found"), name);
   assert.equal(JSON.stringify(a.purse.everything()), before);

@@ -122,3 +122,23 @@ export function aloud(line: string, currency: string): string {
   });
   return text.replace(/[“”]/g, "");
 }
+
+/** What is said after a decision about a want. */
+export function answeredLines(r: RequestRow, taken: number, purse: Purse): string[] {
+  const { currency } = purse.user(), m = (n: number) => format(n, currency), daily = dailyLine(purse.plan(), currency);
+  switch (r.status) {
+    case "waiting": return [`Good. I’ll ask you again about ${r.name} when the clock runs out.`];
+    case "kept": return [`You kept ${m(r.amount)}. That makes ${m(purse.kept().total)} this month.`, "You can move some of it to savings."];
+    case "urgent": return [`Recorded ${m(taken)} for ${r.name}. Your reason: “${r.reason}”.`, daily];
+    case "taken": return r.waitMinutes ? [`Recorded ${m(taken)} for ${r.name}.`, daily] : [`Recorded ${m(taken)} for ${r.name}.`, leftLine(purse.plan(), currency)];
+    case "part": return [`Recorded ${m(taken)}, a part of ${r.name}.`, leftLine(purse.plan(), currency)];
+    default: return [r.endsAt ? "Okay, I stopped the clock. Nothing was spent." : "Okay. Nothing changed."];
+  }
+}
+
+/** Plain words for every "no" that has none of its own. */
+export const REFUSALS: Record<string, string> = {
+  "not-found": "That isn’t here any more.", "already decided": "You already decided this one.", "still waiting": "The wait isn’t over yet.", "not waiting": "There is no wait to end.", "not open": "The wait is already running.",
+  "doesn't fit": "That is more than you have left today.", "one-wait": "One wait is already running. Finish that one first.", "too-little": "That is less than you already wrote down for this trip.", deleted: "That entry was deleted. Put it back first.",
+  "key-reused": "Something went wrong with that tap. Please try again.",
+};
