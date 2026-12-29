@@ -157,6 +157,15 @@ const RULES: [string, string, string, string][] = [
   ["receipts: only the owner opens one", STORE, "SELECT * FROM files WHERE user_id = :me AND entry_id = ?", "SELECT * FROM files WHERE :me AND entry_id = ?"],
   ["receipts: a PDF is only downloaded", APP, 'f.type === "application/pdf" ?', "f.type === undefined ?"],
   ["receipts: a file has no rights", APP, `contentSecurityPolicy: { defaultSrc: ["'none'"], sandbox: [] }`, "contentSecurityPolicy: {}"],
+  ["ai: a slow AI doesn't hold everybody up", CHAIN, ">= PLENTY || wait <= 0) next();", ">= 1e9 && wait <= 0) next();"],
+  ["ai: the backup joins when it takes too long", CHAIN, ">= PLENTY || wait <= 0) next();", ">= PLENTY) next();"],
+  ["ai: a wish is not bought yet", NOTE, "&& GONE.test(said) && !WISH.test(said))", "&& false)"],
+  ["ai: AIs with few calls are saved", CHAIN, "const PLENTY = 400;", "const PLENTY = 1;"],
+  ["ai: a trip is money for later", NOTE, 'kind = "spent";\n    if (kind === "income"', 'kind = "trip";\n    if (kind === "income"'],
+  ["ai: regular pay moves the plan", NOTE, '&& PAID.test(said)) kind = "pay";', '&& PAID.test(said)) kind = "income";'],
+  ["ai: a purchase at the place of a trip", NOTE, "alone && near.length === 1 ? near[0] : undefined", "undefined"],
+  ["ai: only when it is clear which purchase", NOTE, "alone && near.length === 1", "near.length === 1"],
+  ["ai: 2 loaves for 5 is 5", NOTE, "return { value: v, from }; // ", "return { value: v * 2, from }; // "],
 ];
 
 const root = join(import.meta.dirname, ".."), folder = mkdtempSync(join(tmpdir(), "pursetalk-break-"));

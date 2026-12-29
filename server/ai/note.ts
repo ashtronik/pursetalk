@@ -124,6 +124,9 @@ const has = (said: string, name: string) => ` ${plain(said)} `.includes(` ${plai
 
 const FIXED = /\b(?:no|sorry|actually|wait|i mean|i meant|instead|change|correct|not)\b|n['’]t\b/i;
 const TWICE = /\b(?:each way|both ways|there and back|round trip|twice|a pair|a couple|both)\b/i, EACH = /\b(?:each|apiece|a piece|per|times|at)\b/i, THRICE = /\b(?:three times|thrice)\b/i;
+/** Words about money for later, and words about regular pay. */
+const LATER = /\b(?:will|going to|gonna|plan\w*|set aside|put aside|keep aside|budget|tomorrow|tonight|later|next|soon|need|about to|upcoming|reserve)\b|['’]ll\b/i, PAID = /\b(?:salary|wages|pay ?check|got paid (?:today|yesterday|tonight|this (?:morning|afternoon|evening|week)))\b/i;
+const WISH = /\b(?:want|wish|need|like|love|can i|could i|may i|should i|let me|thinking|buy|get|give me|release|afford|hoping|extra)\b/i, GONE = /\b(?:was|were|spent|paid|bought|cost)\b/i;
 const SAID_DAY = new RegExp(`\\b(?:yesterday|tomorrow|tonight|ago|last|before|earlier|next|on the|${WEEK.join("|")}|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)(?:\\w*)\\b|\\d(?:st|nd|rd|th)\\b|\\d{4}-\\d{2}`, "i");
 const MONEYS: [string, RegExp][] = [["USD", /\$|\bdollars?\b|\bbucks?\b|\busd\b/i], ["EUR", /€|\beuros?\b|\beur\b/i], ["GBP", /£|\bquid\b|\bgbp\b|\bpounds?\b/i], ["NGN", /₦|\bnairas?\b|\bngn\b/i], ["JPY", /¥|\byen\b|\bjpy\b/i], ["KES", /\bksh\b|\bshillings?\b|\bkes\b/i], ["INR", /₹|\brupees?\b|\binr\b/i], ["GHS", /₵|\bcedis?\b|\bghs\b/i], ["ZAR", /\brands?\b|\bzar\b/i]];
 /** Several countries call their money dollars, pounds, shillings or rupees. */
@@ -134,11 +137,15 @@ export function check(said: string, answer: string, k: Known): Reading {
   const o = firstJson(answer), numbers = numbersIn(said), used = new Set<Found>(), items: Item[] = [], unclear: Unclear[] = [];
   if (!Array.isArray(o["items"]) || o["items"].length > 20) throw new Nonsense("no list of items");
   if (!QUESTIONS.includes(o["question"] as Question)) throw new Nonsense("an unknown question");
-  for (const raw of o["items"] as Record<string, unknown>[]) {
+  const list = o["items"] as Record<string, unknown>[], received = list.filter((i) => i["kind"] === "income" || i["kind"] === "pay").length;
+  for (const raw of list) {
     let kind = raw["kind"] as Kind;
     if (!KINDS.includes(kind)) throw new Nonsense("an unknown kind");
+    if (kind === "trip" && !LATER.test(said) && !(isDay(raw["day"]) && raw["day"] > k.today)) kind = "spent";
+    if (kind === "want" && GONE.test(said) && !WISH.test(said)) kind = "spent";
+    if (kind === "income" && received === 1 && PAID.test(said)) kind = "pay";
     const name = short(raw["name"]) || "Something", category = CATEGORIES.includes(raw["category"] as string) ? (raw["category"] as string) : "Other";
-    const place = belongs(said, kind, short(raw["match"]) || name, k);
+    const place = belongs(said, kind, short(raw["match"]) || name, k, list.length === 1);
     if (place === "no-bill" && kind === "bill_paid") kind = "spent"; // no such bill, but the money is gone all the same
     const day = DATED.includes(kind) ? readDay(said, raw["day"], k.today) : k.today, cash = raw["cash"] === true;
     const ask = (why: Why, text = "") => unclear.push({ why, kind, name, text, day, cash, category });
@@ -189,6 +196,7 @@ function trace(said: string, amount: unknown, times: unknown, numbers: Found[], 
   for (const from of free) for (const v of from.values) {
     if (times !== 1 && times !== undefined && same(v, amount)) {
       if (typeof times === "number" && count(from, times)) return { value: cents(v * times), from };
+      if (/\bfor\s*\W?$/i.test(said.slice(0, from.start))) return { value: v, from }; // "2 loaves for 5" is 5 in all
     } else if (same(v, amount)) return { value: v, from };
   }
   for (const from of free) for (const v of from.values) {
@@ -198,7 +206,7 @@ function trace(said: string, amount: unknown, times: unknown, numbers: Found[], 
   return null;
 }
 
-function belongs(said: string, kind: Kind, name: string, k: Known): { id: number; sure: boolean } | "no-bill" | "no-goal" | null {
+function belongs(said: string, kind: Kind, name: string, k: Known, alone: boolean): { id: number; sure: boolean } | "no-bill" | "no-goal" | null {
   const find = (list: Named[]) => list.find((x) => plain(x.name) === plain(name));
   if (kind === "bill_paid" || kind === "worry") {
     const bill = find(k.bills);
@@ -208,8 +216,11 @@ function belongs(said: string, kind: Kind, name: string, k: Known): { id: number
     const goal = find(k.goals) ?? (k.goals.length === 1 ? k.goals[0] : undefined);
     return goal ? { id: goal.id, sure: true } : "no-goal";
   }
-  const trip = kind === "spent" ? find(k.trips) : undefined; // a trip counts when one of its own words was said
-  return trip && plain(trip.name).split(" ").some((w) => w.length > 3 && !WEEK.some((d) => plain(d) === w) && has(said, w)) ? { id: trip.id, sure: true } : null;
+  if (kind !== "spent") return null;
+  // A trip counts when one of its own words was said. If that is the only thing in the note, the AI doesn't even have to notice.
+  const near = k.trips.filter((t) => plain(t.name).split(" ").some((w) => w.length > 3 && !WEEK.some((d) => plain(d) === w) && has(said, w))), named = find(near);
+  const trip = named ?? (alone && near.length === 1 ? near[0] : undefined);
+  return trip ? { id: trip.id, sure: true } : null;
 }
 
 function readDay(said: string, day: unknown, today: string): string {

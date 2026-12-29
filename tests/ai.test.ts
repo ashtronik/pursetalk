@@ -195,6 +195,51 @@ test("the chain: 30 questions at once stay inside the limit", async () => {
   assert.equal(calls, 12);
 });
 
+test("the chain: a slow AI doesn't keep a person waiting, and few-a-day AIs are saved", async () => {
+  const later = (ms: number, say: string | Error) => () => new Promise<string>((ok, no) => setTimeout(() => (say instanceof Error ? no(say) : ok(say)), ms));
+  const run = async (...list: Provider[]) => {
+    const { db, clock } = chain([]), start = Date.now(), r = await new Chain(list, new Meter(db, clock.read), clock.read, 1, 40).ask(Q, false, plain).catch((e: unknown) => ({ by: String(e) }));
+    return { by: r.by, ms: Date.now() - start };
+  };
+  const fast = await run(provider("a", later(400, "a")), provider("b", later(5, "b"), { perDay: 450 }));
+  assert.ok(fast.by === "b" && fast.ms < 300, `${fast.by} after ${fast.ms} ms`);
+  assert.equal((await run(provider("a", later(80, "a")), provider("b", later(400, "b"), { perDay: 450 }))).by, "a", "the first may still win");
+  let calls = 0;
+  assert.equal((await run(provider("a", later(60, "a")), provider("few", () => Promise.resolve(String(++calls)), { perDay: 45 }))).by, "a");
+  assert.equal(calls, 0, "45 a day are only for when the others failed or take very long");
+  const long = await run(provider("a", later(500, "a")), provider("b", later(500, "b"), { perDay: 450 }), provider("few", later(5, "few"), { perDay: 45 }));
+  assert.ok(long.by === "few" && long.ms >= 78 && long.ms < 300, `${long.by} after ${long.ms} ms`);
+  assert.equal((await run(provider("a", later(80, new Down("gemini", "slow"))), provider("b", later(10, new Down("gemini", "slow")), { perDay: 450 }), provider("few", later(5, "few"), { perDay: 45 }))).by, "few");
+  assert.match((await run(provider("a", later(80, new Down("gemini", "slow"))), provider("b", later(5, new Down("gemini", "slow")), { perDay: 450 }))).by, /busy or used up/);
+});
+
+test("what the real AIs got wrong on Dec 29 is settled by the code", () => {
+  const read = (said: string, ...items: object[]) => check(said, reply(items), known()), one = (said: string, o: object) => {
+    const r = read(said, o), i = r.items[0];
+    return i ? [i.kind, i.amount, i.ref] : r.unclear.map((u) => u.why);
+  };
+  // A trip is money for later. Without a word about later, the money is gone.
+  assert.deepEqual(one("Bus to town, 2.75 both ways", { kind: "trip", amount: 2.75, times: 2 }), ["spent", 550, null]);
+  assert.deepEqual(one("Tomorrow I'm going to the pharmacy with 35", { kind: "trip", amount: 35 }), ["trip", 3500, null]);
+  assert.deepEqual(one("Set aside 150 for groceries", { kind: "trip", amount: 150 }), ["trip", 15000, null]);
+  assert.deepEqual(one("I need 40 for the hardware shop", { kind: "trip", amount: 40 }), ["trip", 4000, null]);
+  // One purchase at a place the person has a budget for belongs to that budget.
+  assert.deepEqual(one("At the market I got rice for 32", { name: "Rice", amount: 32 }), ["spent", 3200, 1]);
+  assert.deepEqual(one("On Saturday I got rice for 32", { name: "Rice", amount: 32 }), ["spent", 3200, null], "a weekday is no budget");
+  assert.deepEqual(read("I spent 32 at the market and 10 on lunch", { amount: 32, name: "Market" }, { amount: 10 }).items.map((i) => i.ref), [null, null], "with two things it isn't clear which");
+  // Regular pay moves the whole plan to the next payday, so it must not end up as ordinary income.
+  assert.deepEqual(one("Got paid today, two thousand six hundred dollars", { kind: "income", amount: 2600 }), ["pay", 260000, null]);
+  assert.deepEqual(one("Got paid 200 for a side job today", { kind: "income", amount: 200 }), ["income", 20000, null]);
+  assert.deepEqual(one("My brother paid me back 50 today", { kind: "income", amount: 50 }), ["income", 5000, null]);
+  // A wish is about something not bought yet.
+  assert.deepEqual(one("Transport was 12 each way, there and back", { kind: "want", amount: 12, times: 2 }), ["spent", 2400, null]);
+  assert.deepEqual(one("I want the jacket that was 80", { kind: "want", amount: 80 }), ["want", 8000, null]);
+  assert.deepEqual(one("Can I get 200 for a coat? Mine cost too little", { kind: "want", amount: 200 }), ["want", 20000, null]);
+  // "2 loaves for 5" is 5 in all.
+  assert.deepEqual(one("I bought 2 loaves for 5", { amount: 5, times: 2 }), ["spent", 500, null]);
+  assert.deepEqual(one("I bought 2 loaves for 5 each", { amount: 5, times: 2 }), ["spent", 1000, null]);
+});
+
 test("receipts: only a clear amount is offered, and always for a yes", () => {
   const r = (o: object) => checkReceipt(JSON.stringify({ receipt: true, amount: 42, fee: 0, to: "Corner Hardware", day: "2026-12-29", currency: "USD", ...o }), "USD", TODAY);
   assert.deepEqual(r({}), { amount: 4200, fee: 0, to: "Corner Hardware", day: TODAY, otherCurrency: null });
