@@ -123,4 +123,6 @@ CREATE INDEX jobs_due ON jobs (next_at);
 CREATE INDEX sessions_user ON sessions (user_id);
 CREATE INDEX sessions_account ON sessions (account_id);
 `,
+
+  `ALTER TABLE users ADD COLUMN pay_later TEXT NOT NULL DEFAULT '';`,
 ];

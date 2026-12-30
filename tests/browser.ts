@@ -53,7 +53,7 @@ export class Browser {
 export async function site(t: TestContext) {
   const f: Fake = await fake(t), clock = new Clock(), data = folder(t);
   f.on("/pinecone", json({ result: { hits: [] } })).on("/gemini", reads([{ amount: 11.5 }])).on("/v1/speak", { body: Buffer.alloc(60_000), type: "audio/mpeg" });
-  const app = openApp({ data, web: "dist", config: f.config({ appUrl: SITE }), clock: clock.read, ipHeader: "x-test-ip", timers: false });
+  const app = openApp({ data, web: "web", config: f.config({ appUrl: SITE }), clock: clock.read, ipHeader: "x-test-ip", timers: false });
   t.after(() => app.close());
   return { f, clock, data, app, browser: (ip?: string) => new Browser(app, ip) };
 }

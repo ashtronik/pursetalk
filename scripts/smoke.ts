@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PATHS } from "../shared/paths.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "pursetalk-smoke-")), data = join(dir, "data");
 const port = await new Promise<number>((done) => {
@@ -35,11 +36,12 @@ try {
   running = await start();
   const page = await fetch(site + "/"), html = await page.text();
   assert.equal(page.status, 200);
-  assert.match(html, /<h1>PurseTalk<\/h1>/);
+  assert.match(html, /<div id="root">/);
   assert.match(page.headers.get("content-security-policy") ?? "", /default-src 'self'/);
-  const css = /href="([^"]+\.css)"/.exec(html)?.[1];
-  assert.ok(css, "the page has its styles");
-  assert.equal((await fetch(new URL(css, site + "/"))).status, 200);
+  const files = [...html.matchAll(/(?:href|src)="(\/[^"]+)"/g)].map((m) => m[1]!);
+  for (const kind of [".js", ".css", ".svg"]) assert.ok(files.some((f) => f.endsWith(kind)), `the page asks for its ${kind} file`);
+  for (const f of files) assert.equal((await fetch(site + f)).status, 200, f);
+  for (const path of PATHS) assert.equal((await fetch(site + path)).status, 200, path);
   assert.equal((await fetch(site + "/no-such-page")).status, 404);
   for (const secret of ["/../package.json", "/%2e%2e/data/purse.db", "/data/purse.db", "/.env"]) assert.equal((await fetch(site + secret)).status, 404, secret);
   assert.equal(await stop(running), 0, "it closes cleanly");

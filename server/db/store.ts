@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
-import { addDays, daysBetween, isDay, isZone, localDay } from "../../shared/days.ts";
+import { addDays, daysBetween, isDay, isZone, localDay, monthLater } from "../../shared/days.ts";
 import { decimals, format, isCurrency, LARGEST_MAJOR, relabel } from "../../shared/money.ts";
-import { billState, free, makePlan, type Plan } from "../engine/plan.ts";
+import { billState, free, makeFlow, makePlan, type Flow, type Plan } from "../engine/plan.ts";
 import type { Unclear } from "../ai/note.ts";
 import { decide, isWait, next, type Decision } from "../engine/request.ts";
 import { lock, unlock } from "../connectors/lock.ts";
@@ -70,7 +70,7 @@ export interface MessageData {
   entries?: number[];
   /** The want to decide on. */
   want?: number;
-  past?: { said: string; day: string };
+  past?: { said: string; day: string; end: string };
   /** A bill whose name was only close: written down after a yes. */
   confirm?: { billId: number; amount: number; day: string; name: string; cash: boolean };
   /** Our own question that is still waiting for an amount. */
@@ -145,7 +145,7 @@ export class Purse {
   user() {
     const u = this.row("SELECT * FROM users WHERE id = :me");
     if (!u) throw new Refused("not-found");
-    return { currency: u["currency"] as string, country: u["country"] as string, zone: u["zone"] as string, payday: u["payday"] as string, waitMinutes: u["wait_minutes"] as number, voice: u["voice"] === 1, demo: u["demo"] === 1, name: u["name"] as string, space: u["space"] as string };
+    return { currency: u["currency"] as string, country: u["country"] as string, zone: u["zone"] as string, payday: u["payday"] as string, waitMinutes: u["wait_minutes"] as number, voice: u["voice"] === 1, demo: u["demo"] === 1, name: u["name"] as string, space: u["space"] as string, payLater: u["pay_later"] as string };
   }
 
   today(): string {
@@ -172,6 +172,22 @@ export class Purse {
 
   plan(): Plan {
     return makePlan(this.money());
+  }
+
+  flow(): Flow {
+    const m = this.money();
+    return makeFlow(m, makePlan(m));
+  }
+
+  /** The payday whose pay isn't written down yet. `later` is true for the rest of the day after "Not yet". */
+  payQuestion(): { day: string; later: boolean } | null {
+    const { payday, askPayday } = this.plan();
+    return askPayday ? { day: monthLater(payday, -1), later: this.user().payLater === this.today() } : null;
+  }
+
+  /** "Not yet": the question comes back tomorrow. */
+  askPayTomorrow(key: string): void {
+    this.once(key, ["askPayTomorrow"], () => this.run("UPDATE users SET pay_later = ? WHERE id = :me", this.today()));
   }
 
   /** The newest version of every entry, newest first. Deleted ones stay in the list and say so. */

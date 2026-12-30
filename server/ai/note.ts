@@ -1,8 +1,8 @@
+import { CATEGORIES } from "../../shared/categories.ts";
 import { addDays, daysBetween, isDay } from "../../shared/days.ts";
 import { format, parse } from "../../shared/money.ts";
 import { numbersIn, type Found } from "./numbers.ts";
 
-export const CATEGORIES = ["Food", "Transport", "Home", "Health", "Clothes", "Fun", "Gifts", "Family", "Work", "Other"];
 const KINDS = ["spent", "income", "pay", "bill_paid", "bill_new", "want", "check", "worry", "save", "unsave", "trip", "change"] as const;
 /** The kinds where the day changes anything. */
 const DATED: Kind[] = ["spent", "income", "pay", "bill_paid", "bill_new"];

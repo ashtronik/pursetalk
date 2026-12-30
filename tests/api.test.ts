@@ -168,6 +168,7 @@ test("receipts: read, shown for a yes, locked, and opened only by their owner", 
   s.f.on("POST /box/2.0/folders", { status: 503 });
   const saved = await b.do("receipt", { file: read.body["file"], name: "Paint", amount: 4200, day: TODAY }), entry = saved.body.entries![0]!;
   assert.deepEqual([saved.status, entry.receipt], [200, true]);
+  assert.deepEqual((saved.body.messages!.at(-1)!.data as { entries?: number[] }).entries, [entry.id], "the conversation shows what was written down");
   const open = async (who: Browser) => (await who.get(`/api/file/${entry.id}`)).raw;
   assert.ok(pic.equals(Buffer.from(await (await open(b)).arrayBuffer())), "it opens while Box is down");
   s.f.on("POST /box/2.0/folders", json({ id: "5" }, 201)).on("/upload/files/content", json({ entries: [{ id: "f1" }] }, 201));

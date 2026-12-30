@@ -7,6 +7,7 @@ import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
 import { isDay } from "../shared/days.ts";
+import { PATHS } from "../shared/paths.ts";
 import { AiBusy, Chain, providers } from "./ai/chain.ts";
 import { Meter, Rate } from "./ai/meter.ts";
 import { hide } from "./ai/numbers.ts";
@@ -231,9 +232,9 @@ export function openApp({ data, web, config, clock = Date.now, ipHeader = "", ti
       const picture = drafts.get(p.id, b["file"]);
       if (!picture) throw new No(404, "not-found", "That picture isn’t here any more. Please add it again.");
       together(db, () => {
-        const day = isDay(b["day"]) ? b["day"] : p.today(), { fileId } = p.addReceipt(`${key}.r`, { name: b["name"] as string, amount: b["amount"] as number, day, category: "Other" }, picture);
+        const day = isDay(b["day"]) ? b["day"] : p.today(), { entryId, fileId } = p.addReceipt(`${key}.r`, { name: b["name"] as string, amount: b["amount"] as number, day, category: "Other" }, picture);
         if (!p.reply(key)) {
-          p.keep(key, "", { lines: ["Receipt saved and written down."] });
+          p.keep(key, "", { lines: ["Receipt saved and written down."], entries: [entryId] });
           queue.add("upload", { userId: p.id, fileId }, p.id);
         }
       });
@@ -332,7 +333,20 @@ export function openApp({ data, web, config, clock = Date.now, ipHeader = "", ti
   app.all("/api/*", () => {
     throw new No(404, "not-found", "That isn’t here.");
   });
+  // The names of built files change with their content, so a browser can keep them.
+  app.use("/assets/*", async (c, next) => {
+    await next();
+    if (c.res.ok) c.header("Cache-Control", "public, max-age=31536000, immutable");
+  });
+  const page = serveStatic({ root: web, path: "index.html", onFound: (_, c) => c.header("Cache-Control", "no-cache") });
+  for (const path of PATHS) app.get(path, page);
   app.use(serveStatic({ root: web }));
+  // An unknown address gets the same page, which says so, but honestly as a 404.
+  app.get("*", async (c, next) => {
+    if (!c.req.header("accept")?.includes("text/html")) return next();
+    const found = await page(c, () => Promise.resolve());
+    return found instanceof Response ? new Response(found.body, { status: 404, headers: found.headers }) : next();
+  });
   app.notFound((c) => c.text("This page isn’t here.", 404));
 
   app.onError((e, c) => {
