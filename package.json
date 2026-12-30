@@ -19,7 +19,8 @@
     "live": "node scripts/live.ts",
     "grade": "node scripts/grade.ts",
     "journey": "node scripts/journey.ts",
-    "phone": "node scripts/phone-taps.mjs http://localhost:4173 --serve \"npm run preview\" --pages /,/setup,/setup/bills,/home,/talk,/plan,/bills,/savings,/activity,/settings,/privacy",
+    "phone": "bash scripts/phone.sh",
+    "data": "node scripts/flows.mjs",
     "preview": "node scripts/practice.ts"
   },
   "dependencies": {

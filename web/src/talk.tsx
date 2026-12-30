@@ -14,7 +14,7 @@ function Bubble({ m, last }: { m: MessageRow; last: boolean }) {
   const answer = (yes: boolean) => tap(() => act("confirm", { id: m.id, yes }));
   return (
     <div className={`msg ${mine ? "me" : "pt"}`}>{!mine && <Buddy />}
-      <div><div className="bub"><p><span className="sr">{mine ? "You said: " : "PurseTalk: "}</span>{m.text}</p>{!mine && <button type="button" className="hear" aria-label="Hear this again" onClick={hear}><Icon name="play" /></button>}</div>
+      <div><div className="bub"><p><span className="sr-only">{mine ? "You said: " : "PurseTalk: "}</span>{m.text}</p>{!mine && <button type="button" className="hear" aria-label="Hear this again" onClick={hear}><Icon name="play" /></button>}</div>
         {last && m.data.confirm && <div className="row yesno"><Btn look="pri" onClick={() => answer(true)}>Yes, write it down</Btn><Btn look="sec" onClick={() => answer(false)}>No</Btn></div>}
         {entries.length > 0 && <ul className="items slip">{entries.map((e) => <Entry key={e.id} e={e} />)}</ul>}
       </div>
@@ -146,7 +146,7 @@ export function Talk() {
   const recent = s.messages.slice(-30);
   return (
     <div className="ta">
-      <div className="conv"><h1 className="th">Talk</h1><div className="phoneToday"><Today /></div>
+      <div className="conv"><h1 className="th sr-only">Talk</h1><div className="phoneToday"><Today /></div>
         <div className="thread" aria-live="polite" ref={thread} tabIndex={0} role="log" aria-label="Conversation">
           {recent.map((m, n) => <Bubble key={m.id} m={m} last={n === recent.length - 1} />)}
           {saying !== null && <><div className="msg me"><div><div className="bub"><p>{saying}</p></div></div></div><div className="msg pt"><Buddy /><div><div className="bub"><p className="mut think">Thinking…</p></div></div></div></>}

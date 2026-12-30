@@ -3,6 +3,7 @@
  *   npm run preview                      starts on http://localhost:4173, as it would look today
  *   DAY=2027-01-15 npm run preview       the same app on another day
  *   /practice/later?hours=15             moves its clock on, to see what tomorrow brings
+ *   FRESH=1 npm run preview              every page load starts a new purse, so that one test never changes the next
  * A visitor without a purse who opens an inside page gets a demo purse first, so that every page can be opened directly.
  */
 import { mkdtempSync, rmSync } from "node:fs";
@@ -15,7 +16,7 @@ import { PATHS } from "../shared/paths.ts";
 import { sample } from "../shared/sample.ts";
 import { fake, json } from "../tests/fake.ts";
 
-const port = Number(process.env["PORT"] ?? 4173), day = process.env["DAY"], site = `http://localhost:${port}`, off: (() => void)[] = [];
+const fresh = process.env["FRESH"] === "1", port = Number(process.env["PORT"] ?? 4173), day = process.env["DAY"], site = `http://localhost:${port}`, off: (() => void)[] = [];
 let ahead = 0;
 const data = mkdtempSync(join(tmpdir(), "pursetalk-practice-")), start = day ? Date.parse(`${day}T09:00:00Z`) - Date.now() : 0, clock = () => Date.now() + ahead, today = new Date(Date.now() + start).toISOString().slice(0, 10);
 ahead = start;
@@ -29,6 +30,15 @@ f.on("/gemini", (seen) => {
   return json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ items: [item], question: "none", past: 0 }) }] } }] });
 }).on("/pinecone", json({ result: { hits: [] } })).on("/v1/listen", json({ metadata: { duration: 2 }, results: { channels: [{ alternatives: [{ transcript: "Coffee was 3", confidence: 0.99 }] }] } })).on("/v1/speak", { body: Buffer.alloc(60_000), type: "audio/mpeg" });
 
+/** Keeps what is uploaded, so that a stored receipt can be opened again. */
+const stored: Buffer[] = [];
+f.on("POST /box/2.0/folders", json({ id: "5" }, 201)).on("/upload/files/content", (seen) => {
+  const from = seen.body.indexOf("\r\n\r\n", seen.body.indexOf('name="file"')) + 4;
+  const n = stored.push(seen.body.subarray(from, seen.body.lastIndexOf("\r\n--"))) - 1;
+  f.on(`GET /box/2.0/files/${n}/content`, { body: stored[n]!, type: "application/octet-stream" });
+  return json({ entries: [{ id: String(n) }] }, 201);
+});
+
 const app = openApp({ data, web: "dist", config: f.config({ appUrl: site }), clock, ipHeader: "x-visitor", timers: false });
 const inside = new Set<string>(PATHS.filter((p) => p !== "/" && p !== "/privacy" && !p.startsWith("/setup")));
 let visitors = 0;
@@ -39,9 +49,18 @@ const server = serve({
     const headers = new Headers(request.headers), url = new URL(request.url), visitor = `visitor-${++visitors}`;
     headers.set("x-visitor", visitor);
     if (url.pathname === "/practice/later") { ahead += Number(url.searchParams.get("hours")) * 3600_000; return new Response("ok"); }
-    if (request.method === "GET" && inside.has(url.pathname) && !headers.has("cookie")) {
-      const start = await app.fetch(new Request(`${site}/api/try`, { method: "POST", headers: { origin: site, "content-type": "application/json", "x-visitor": visitor }, body: JSON.stringify({ ...sample(new Date(clock()).toISOString().slice(0, 10), "USD"), currency: "USD", country: "NG", zone: "Africa/Lagos" }) }));
-      return new Response(null, { status: 302, headers: { "cache-control": "no-store", location: url.pathname, "set-cookie": start.headers.getSetCookie()[0] ?? "" } });
+    // Real signing in happens on another site; its own tests cover it.
+    if (url.pathname === "/login") return new Response("<!doctype html><title>Sign in</title><h1>The sign-in page</h1>", { headers: { "content-type": "text/html" } });
+    const page = request.method === "GET" && (PATHS as readonly string[]).includes(url.pathname);
+    if (page && (fresh || !headers.has("cookie"))) {
+      let cookie = "purse=; Max-Age=0; Path=/";
+      if (inside.has(url.pathname)) {
+        const start = await app.fetch(new Request(`${site}/api/try`, { method: "POST", headers: { origin: site, "content-type": "application/json", "x-visitor": visitor }, body: JSON.stringify({ ...sample(new Date(clock()).toISOString().slice(0, 10), "USD"), currency: "USD", country: "NG", zone: "Africa/Lagos" }) }));
+        cookie = start.headers.getSetCookie()[0] ?? cookie;
+      }
+      const answer = await app.fetch(new Request(request, { headers })), out = new Response(answer.body, answer);
+      out.headers.append("set-cookie", cookie);
+      return out;
     }
     return app.fetch(new Request(request, { headers }));
   },

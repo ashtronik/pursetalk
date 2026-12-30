@@ -130,4 +130,4 @@ export function NextBills() {
     </Sec>
   );
 }
-export const Kept = () => { const s = usePurse(); return <p className="kept"><Icon name="save" /><span>You have kept <b className="num">{format(s.kept.total, s.user.currency)}</b> this month by waiting.</span></p>; };
+export const Kept = () => { const s = usePurse(); return s.kept.total > 0 && <p className="kept"><Icon name="save" /><span>You have kept <b className="num">{format(s.kept.total, s.user.currency)}</b> this month by waiting.</span></p>; };

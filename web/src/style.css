@@ -655,7 +655,7 @@ blockquote small{display:block}
 }
 .shell{--page:#e9f2de;--tint:#dfecd0;--side:#d6e6c4;--line:#dbe6cf;--ink:#14261b;--mut:#465a4b;--r:22px;--rb:26px;--p3:#b94a17}
 .shell{font-size:16.5px}
-.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .obj{width:34px;height:34px;flex:none;display:block}
 .jar{display:block;flex:none;width:84px}
 .ob{display:flex}
@@ -1176,6 +1176,10 @@ blockquote small{font-size:14.5px;font-weight:650;color:var(--ink)}
 .main,.msg{position:relative}
 .dbody>form>p{margin-bottom:12px}
 .main:focus-visible,.dlg:focus-visible{outline:0}
-@container (max-width:900px){.th{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+@container (max-width:900px){.pg-talk .main{scroll-padding:70px 0 140px}.tabs.btm{position:sticky;bottom:0}}
+@container (min-width:901px){.th.sr-only{position:static;width:auto;height:auto;overflow:visible;clip-path:none}}
+@media (max-height:500px) and (max-width:900px){.shell .phoneToday,.shell .conf{position:static}}
+.peek h2,.peek .huge,.peek li{background:var(--act)}
+@container (max-width:600px){.slip .it.two.lg .im{grid-column:1/-1;grid-row:1}.slip .it.two.lg .ia{grid-column:1;grid-row:2;justify-self:start;align-self:center}}
 .foot a{display:inline-flex;align-items:center}
 .tabs.btm{padding-bottom:max(8px,env(safe-area-inset-bottom))}

@@ -9,7 +9,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const WORDS = "web/src/words.ts", PLAN = "server/engine/plan.ts", REQUEST = "server/engine/request.ts", STORE = "server/db/store.ts", OPEN = "server/db/open.ts", STEPS = "server/db/migrations.ts", BACKUP = "server/db/backup.ts", HTTP = "server/connectors/http.ts", VOICE = "server/connectors/deepgram.ts", LOCK = "server/connectors/lock.ts", QUEUE = "server/connectors/queue.ts", NOTE = "server/ai/note.ts", CHAIN = "server/ai/chain.ts", TALK = "server/ai/talk.ts", APP = "server/app.ts", PEOPLE = "server/people.ts", PICTURES = "server/routes/pictures.ts", MONEY = "shared/money.ts", DAYS = "shared/days.ts";
+const OUTBOX = "web/src/api.ts", WORDS = "web/src/words.ts", PLAN = "server/engine/plan.ts", REQUEST = "server/engine/request.ts", STORE = "server/db/store.ts", OPEN = "server/db/open.ts", STEPS = "server/db/migrations.ts", BACKUP = "server/db/backup.ts", HTTP = "server/connectors/http.ts", VOICE = "server/connectors/deepgram.ts", LOCK = "server/connectors/lock.ts", QUEUE = "server/connectors/queue.ts", NOTE = "server/ai/note.ts", CHAIN = "server/ai/chain.ts", TALK = "server/ai/talk.ts", APP = "server/app.ts", PEOPLE = "server/people.ts", PICTURES = "server/routes/pictures.ts", MONEY = "shared/money.ts", DAYS = "shared/days.ts";
 
 /** What is switched off, in which file, the exact code, and what replaces it. */
 const RULES: [string, string, string, string][] = [
@@ -174,6 +174,8 @@ const RULES: [string, string, string, string][] = [
   ["screen: a new balance in the what-if", WORDS, "amount: change.balance, day: s.today", "amount: s.plan.balance, day: s.today"],
   ["screen: deleted lines in a day's total", WORDS, "list.filter((e) => !e.deleted), out", "list, out"],
   ["screen: the rest of the categories", WORDS, "list.slice(2).reduce", "list.slice(3).reduce"],
+  ["offline: one sending at a time", OUTBOX, "(flushing ??= flush()", "(flushing = flush()"],
+  ["offline: only what was sent is taken off", OUTBOX, "w.body.key !== body.key", "false"],
 ];
 
 const root = join(import.meta.dirname, ".."), folder = mkdtempSync(join(tmpdir(), "pursetalk-break-"));
@@ -186,9 +188,9 @@ function copy(name: string): string {
   return dir;
 }
 
-const TESTS = ["money", "days", "plan", "request", "store", "wait", "safety", "simulate", "connectors", "ai", "api", "attack", "screens", "words"];
+const TESTS = ["money", "days", "plan", "request", "store", "wait", "safety", "simulate", "connectors", "ai", "api", "attack", "screens", "words", "outbox"];
 /** The tests closest to a file. They run first; the others only run when these notice nothing. */
-const NEAR: [string, string[]][] = [["web/", ["words"]], ["shared/", ["money", "days"]], ["server/engine/", ["plan", "request"]], ["server/db/", ["store", "wait", "safety"]], ["server/connectors/", ["connectors"]], ["server/ai/", ["ai"]], ["server/", ["api", "attack"]]];
+const NEAR: [string, string[]][] = [["web/", ["words", "outbox"]], ["shared/", ["money", "days"]], ["server/engine/", ["plan", "request"]], ["server/db/", ["store", "wait", "safety"]], ["server/connectors/", ["connectors"]], ["server/ai/", ["ai"]], ["server/", ["api", "attack"]]];
 
 async function runFor(dir: string, file: string) {
   const near = NEAR.find(([start]) => file.startsWith(start))?.[1] ?? TESTS, first = await run(dir, near);
@@ -214,7 +216,7 @@ function run(dir: string, names: string[], all = false): Promise<{ failed: strin
 let missed = 0;
 try {
   const clean = await run(copy("unchanged"), TESTS, true);
-  if (clean.failed || clean.passed < 155) throw new Error(`The unchanged copy must pass first. Passed: ${clean.passed}. Failed: ${clean.failed}`);
+  if (clean.failed || clean.passed < 170) throw new Error(`The unchanged copy must pass first. Passed: ${clean.passed}. Failed: ${clean.failed}`);
   console.log(`Unchanged copy: ${clean.passed} tests pass. Now ${wanted.length} rules, one at a time.`);
   const queue = wanted.entries();
   await Promise.all([1, 2, 3, 4].map(async () => {

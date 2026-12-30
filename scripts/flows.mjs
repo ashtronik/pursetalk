@@ -1,19 +1,20 @@
 /** Goes through the built app like a person, on a laptop and a phone at once: every pop-up opened, every kind of change made, and the result read from the screen.
- *   node scripts/flows.mjs [--shots folder]     Needs `npm run build` first. */
+ *   npm run data, or node scripts/flows.mjs [--shots folder]     Needs `npm run build` first. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 
 const at = process.argv.indexOf("--shots"), shots = at > 0 ? process.argv[at + 1] : "";
 if (shots) mkdirSync(shots, { recursive: true });
-const browser = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
+const safari = process.env.BROWSERS === "webkit"; // Safari's engine has no pretend microphone, so there only the refusal is tried
+const browser = safari ? await webkit.launch() : await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
 const POPS = ["ask", "afford", "done", "urgent", "receipt", "mic", "pay", "balance", "delete", "limit", "entry", "paid", "move", "bill", "goal", "trip", "draft"];
 
 async function run(name, port, viewport, hasTouch) {
   const site = `http://localhost:${port}`, server = spawn(process.execPath, ["scripts/practice.ts"], { env: { ...process.env, PORT: String(port), DAY: "2026-12-29" }, stdio: ["ignore", "pipe", "inherit"] });
   await new Promise((go, no) => { server.stdout.once("data", go); server.once("exit", () => no(new Error("The practice app stopped."))); });
-  const context = await browser.newContext({ viewport, hasTouch, isMobile: hasTouch, permissions: ["microphone"], timezoneId: "Africa/Lagos", locale: "en-US" }), page = await context.newPage(), errors = [], seen = new Set(), faults = [];
+  const context = await browser.newContext({ viewport, hasTouch, isMobile: hasTouch, ...(safari ? {} : { permissions: ["microphone"] }), timezoneId: "Africa/Lagos", locale: "en-US" }), page = await context.newPage(), errors = [], seen = new Set(), faults = [];
   page.setDefaultTimeout(5000);
   page.on("pageerror", (e) => errors.push(e.message));
   const dlg = page.locator(".dlg"), toast = page.locator(".toast"), tap = (label, where = page) => where.getByRole("button", { name: label, exact: true }).first().click(), link = (label) => page.getByRole("link", { name: label, exact: true }).filter({ visible: true }).first().click();
@@ -53,6 +54,16 @@ async function run(name, port, viewport, hasTouch) {
     await tap("Edit Coffee"); await popup("entry"); await fill("Amount", "0"); await tap("Save changes", dlg); await says("Add a name and an amount above zero.", dlg);
     await fill("Amount", "4.50"); await page.keyboard.press("Enter"); await closed(); await says("$25.50"); await tap("Delete Coffee"); await says("Coffee deleted.", toast); await says("$30.00"); await tap("Put back"); await says("$25.50");
   });
+  await step("a very long name with a very large amount", async () => {
+    const send = (body) => page.evaluate(async (b) => { const r = await fetch("/api/do", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: crypto.randomUUID(), ...b }) }); if (!r.ok) throw new Error(await r.text()); return r.json(); }, body);
+    const { entries } = await send({ what: "write", name: "Grandmother’s wheelchair repair deposit", amount: 12345678 });
+    for (const path of ["/talk", "/activity", "/plan", "/home"]) {
+      await page.goto(site + path); await says(",");
+      const clash = await page.evaluate(() => [...document.querySelectorAll(".it")].flatMap((row) => { const [a, b] = [".im", ".ia"].map((c) => { const r = document.createRange(); r.selectNodeContents(row.querySelector(c)); return r.getBoundingClientRect(); }); return a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1 ? [row.innerText.replace(/\s+/g, " ")] : []; }));
+      assert.deepEqual(clash, [], `a name and an amount lie on each other on ${path}`);
+    }
+    await send({ what: "remove", id: entries.find((e) => e.name.startsWith("Grandmother")).id }); await page.goto(`${site}/talk`); await says(".50");
+  });
   await step("a want: never mind, then the wait, then keeping the money", async () => {
     await type("I want 80 for new headphones"); await popup("ask"); await says("Headphones", dlg); await page.keyboard.press("Escape"); await closed(); await says("Nothing changed");
     await type("I want 80 for new headphones"); await popup("ask"); await tap("Wait 3 hours", dlg); await closed(); await says("Sleeping on it");
@@ -64,11 +75,16 @@ async function run(name, port, viewport, hasTouch) {
     await tap("Can I afford this?"); await popup("afford"); await tap("Check my plan", dlg); await says("Add what it is and an amount above zero.", dlg); await fill("What is it?", "Desk lamp"); await fill("How much?", "60"); await page.keyboard.press("Enter"); await popup("ask", "-lamp");
     await tap("It’s urgent", dlg); await popup("urgent"); await tap("Take it now", dlg); await says("Add a few words first", dlg); await fill("Why now?", "Mine broke"); await tap("Take it now", dlg); await closed(); await says("Recorded $60.00 for Desk lamp"); await says("Mine broke");
   });
-  await step("a receipt", async () => { await tap("Add a transfer receipt"); await popup("receipt"); await tap("Corner Hardware", dlg); await says("Is this right?", dlg); await popup("receipt", "-read"); await fill("What was it for?", "Paint"); await tap("Save it", dlg); await closed(); await says("Receipt saved"); await says("Paint"); });
+  await step("a receipt", async () => { await tap("Add a transfer receipt"); await popup("receipt"); await tap("Corner Hardware", dlg); await says("Is this right?", dlg); await popup("receipt", "-read"); await fill("What was it for?", "Paint"); await tap("Save it", dlg); await closed(); await says("Receipt saved"); await says("Paint");
+    await page.getByRole("button", { name: /^Edit Paint/ }).last().click(); await popup("entry", "-receipt");
+    const link = await page.getByRole("link", { name: "Open the receipt" }).getAttribute("href"), file = await page.evaluate(async (u) => { const r = await fetch(u); return [r.status, r.headers.get("content-type"), (await r.arrayBuffer()).byteLength]; }, link);
+    assert.equal(file[0], 200); assert.match(file[1], /^image\//); assert.ok(file[2] > 1000, "the stored receipt opens"); await page.keyboard.press("Escape"); await closed(); });
   await step("recording", async () => {
-    await tap("Record"); await page.locator(".rec").waitFor(); await inView(); if (shots) await page.screenshot({ path: `${shots}/${name}-page-recording.png` }); await tap("Cancel"); await page.locator(".rec").waitFor({ state: "detached" });
-    await tap("Record"); await page.waitForTimeout(1200); await tap("Stop and send"); await says("Coffee was 3"); await page.locator(".think").waitFor({ state: "detached" });
-    await page.evaluate(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("no", "NotAllowedError")); }); await tap("Record"); await popup("mic"); await tap("Type instead", dlg); await closed(); await page.waitForTimeout(100); assert.equal(await page.evaluate(() => document.activeElement?.id), "say");
+    if (!safari) {
+      await tap("Record"); await page.locator(".rec").waitFor(); await inView(); if (shots) await page.screenshot({ path: `${shots}/${name}-page-recording.png` }); await tap("Cancel"); await page.locator(".rec").waitFor({ state: "detached" });
+      await tap("Record"); await page.waitForTimeout(1200); await tap("Stop and send"); await says("Coffee was 3"); await page.locator(".think").waitFor({ state: "detached" });
+    }
+    await page.evaluate(() => Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: () => Promise.reject(new DOMException("no", "NotAllowedError")) } })); await tap("Record"); await popup("mic"); await tap("Type instead", dlg); await closed(); await page.waitForTimeout(100); assert.equal(await page.evaluate(() => document.activeElement?.id), "say");
   });
   await step("the AI is busy, the limit, and no connection", async () => {
     const no = (status, error, say) => page.route("**/api/note", (r) => r.fulfill({ status, json: { error, say } }));

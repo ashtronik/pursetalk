@@ -76,7 +76,7 @@ export type ReadReceipt = Receipt & { file: string };
 
 /** Notes and forms written while offline. They wait on this device and go out, in order, once there is a connection. */
 const BOX = "purse.waiting";
-type Waiting = { path: "/api/note" | "/api/do"; body: object };
+type Waiting = { path: "/api/note" | "/api/do"; body: object & { key: string } };
 const read = (): Waiting[] => { try { return JSON.parse(localStorage.getItem(BOX) ?? "[]") as Waiting[]; } catch { return []; } };
 const write = (list: Waiting[]) => { try { if (list.length) localStorage.setItem(BOX, JSON.stringify(list)); else localStorage.removeItem(BOX); } catch { /* A browser that keeps nothing: the person was told to try again. */ } };
 export const outbox = {
@@ -88,19 +88,25 @@ export const outbox = {
   },
   clear: () => write([]),
   size: () => read().length,
-  /** Sends what waits. Stops at the first one that can't get through; one that is refused is dropped and its reason returned. */
-  async flush(): Promise<{ state: State | null; refused: string[] }> {
-    let state: State | null = null;
-    const refused: string[] = [];
-    for (let first = read()[0]; first; first = read()[0]) {
-      try {
-        state = await send<State>(first.path, first.body);
-      } catch (e) {
-        if (!(e instanceof Problem) || ["offline", "fault", "ai-busy", "too-many", "signed-out", "limit"].includes(e.code)) break;
-        refused.push(e.message);
-      }
-      write(read().slice(1));
-    }
-    return { state, refused };
-  },
+  /** Sends what waits. Stops at the first one that can't get through; one that is refused is dropped and its reason returned. Asked twice at once, it runs once. */
+  flush: () => (flushing ??= flush().finally(() => { flushing = null; })),
 };
+
+interface Flushed { state: State | null; refused: string[] }
+let flushing: Promise<Flushed> | null = null;
+async function flush(): Promise<Flushed> {
+  let state: State | null = null;
+  const refused: string[] = [];
+  for (let first = read()[0]; first; first = read()[0]) {
+    const { path, body } = first;
+    try {
+      state = await send<State>(path, body);
+    } catch (e) {
+      if (!(e instanceof Problem) || ["offline", "fault", "ai-busy", "too-many", "signed-out", "limit"].includes(e.code)) break;
+      refused.push(e.message);
+    }
+    // By its key: another tab may have taken it off the list already.
+    write(read().filter((w) => w.body.key !== body.key));
+  }
+  return { state, refused };
+}

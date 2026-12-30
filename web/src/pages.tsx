@@ -123,7 +123,8 @@ export function Plan() {
   const share = (n: number) => { const part = (Math.max(0, n) / total) * 100; return <div className="shr"><span className="share" aria-hidden="true"><i style={{ width: `${part}%` }} /></span><small>{Math.round(part)}%</small></div>; };
   const envelope = (n: number, look: string, inner: React.ReactNode) => { const h = 14 + Math.round(Math.sqrt(Math.max(0, n) / total) * 44); return <div className={`env ${look}`}><i className="note n1" style={{ height: h }} /><i className="note n2" style={{ height: Math.round(h * 0.7) }} /><div className="front2">{inner}</div></div>; };
   const spent = <><div className="seg3" aria-hidden="true">{cats.map(([c, n]) => <i key={c} style={{ flex: n }} />)}</div><ul className="leg">{cats.map(([c, n]) => <li key={c}><i /><span>{c}</span><b className="num">{m(n)}</b></li>)}</ul></>;
-  const card = (look: string, title: string, icon: IconName, small: string, amount: number, body: React.ReactNode) => <section className={cls("sec flow", look, isLong(m(amount)) && "lg")}><header className="sh"><Icon name={icon} /><h2>{title}</h2>{small && <small>{small}</small>}<b className="num">{m(amount)}</b></header><div className="sb">{body}</div></section>;
+  const long = isLong(m(flow.received)) || isLong(m(flow.out));
+  const card = (look: string, title: string, icon: IconName, small: string, amount: number, body: React.ReactNode) => <section className={cls("sec flow", look, long && "lg")}><header className="sh"><Icon name={icon} /><h2>{title}</h2>{small && <small>{small}</small>}<b className="num">{m(amount)}</b></header><div className="sb">{body}</div></section>;
   const one = flow.in[0];
   return (
     <>
