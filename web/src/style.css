@@ -1179,6 +1179,7 @@ blockquote small{font-size:14.5px;font-weight:650;color:var(--ink)}
 @container (max-width:900px){.pg-talk .main{scroll-padding:70px 0 140px}.tabs.btm{position:sticky;bottom:0}}
 @container (min-width:901px){.th.sr-only{position:static;width:auto;height:auto;overflow:visible;clip-path:none}}
 @media (max-height:500px) and (max-width:900px){.shell .phoneToday,.shell .conf{position:static}}
+@container (max-width:900px){.pg-talk .toast{top:72px;bottom:auto}}
 .peek h2,.peek .huge,.peek li{background:var(--act)}
 @container (max-width:600px){.slip .it.two.lg .im{grid-column:1/-1;grid-row:1}.slip .it.two.lg .ia{grid-column:1;grid-row:2;justify-self:start;align-self:center}}
 .foot a{display:inline-flex;align-items:center}
