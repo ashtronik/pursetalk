@@ -19,16 +19,22 @@
     "live": "node scripts/live.ts",
     "grade": "node scripts/grade.ts",
     "journey": "node scripts/journey.ts",
-    "phone": "node scripts/phone-taps.mjs http://localhost:4173 --serve \"npm run preview\"",
-    "preview": "PORT=4173 DATA_DIR=:memory: node server/main.ts"
+    "phone": "node scripts/phone-taps.mjs http://localhost:4173 --serve \"npm run preview\" --pages /,/setup,/setup/bills,/home,/talk,/plan,/bills,/savings,/activity,/settings,/privacy",
+    "preview": "node scripts/practice.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.2.0",
-    "hono": "^5.0.6"
+    "hono": "^5.0.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@fontsource-variable/hanken-grotesk": "^6.0.1",
     "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
     "eslint": "^10.17.0",
     "playwright": "^1.66.1",
     "typescript": "^6.0.3",

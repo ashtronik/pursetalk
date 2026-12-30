@@ -5,7 +5,7 @@ export default tseslint.config(
   { ignores: ["dist", "node_modules", "scripts/*.mjs"] },
   js.configs.recommended,
   {
-    files: ["**/*.ts"],
+    files: ["**/*.ts", "**/*.tsx"],
     extends: [tseslint.configs.recommendedTypeChecked],
     languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
     // node:test returns promises that the runner itself waits for.

@@ -74,6 +74,24 @@ export function makePlan(m: Money): Plan {
   };
 }
 
+/** Money in and money out since the last pay, so both cover the same dates. */
+export interface Flow {
+  from: string;
+  in: Entry[];
+  received: number;
+  out: number;
+  /** What was spent, largest category first. */
+  categories: [name: string, amount: number][];
+}
+
+export function makeFlow(m: Money, p: Pick<Plan, "payday" | "askPayday">): Flow {
+  const pays = m.entries.filter((e) => e.pay && e.day <= m.today).map((e) => e.day).sort();
+  const from = pays.at(-1) ?? monthLater(p.payday, p.askPayday ? -2 : -1), since = m.entries.filter((e) => e.day >= from), by = new Map<string, number>();
+  for (const e of since) if (e.bucket !== "income") by.set(e.category, (by.get(e.category) ?? 0) + e.amount);
+  const all = totals(since);
+  return { from, in: since.filter((e) => e.bucket === "income"), received: all.in, out: all.out, categories: [...by].sort((a, b) => b[1] - a[1]) };
+}
+
 const perDay = (safe: number, days: number) => Math.max(0, Math.floor(safe / days));
 
 /** The daily amount after taking this much out of the month. */

@@ -4,8 +4,8 @@ import { format } from "../../shared/money.ts";
 import type { Chain } from "./chain.ts";
 import { check, prompt, quickAnswer, type Item, type Known, type Reading } from "./note.ts";
 import { hide } from "./numbers.ts";
-import { answerLines, dailyLine, decisionLines, leftLine, pastLine, shortDay, unclearLine } from "./say.ts";
-import { localDay } from "../../shared/days.ts";
+import { answerLines, dailyLine, decisionLines, leftLine, pastEnd, pastLine, unclearLine } from "./say.ts";
+import { localDay, shortDay } from "../../shared/days.ts";
 
 export interface Helpers {
   chain: Chain;
@@ -130,7 +130,7 @@ export class Talk {
       const past = r.past !== null && data.lines.length && r.items.some((i) => i.kind === "want" || i.kind === "check") ? purse.pastRequests().find((x) => x.id === r.past) : undefined;
       if (past) {
         const day = localDay(past.decidedAt!, purse.user().zone);
-        data.past = { said: past.said, day };
+        data.past = { said: past.said, day, end: pastEnd(past) };
         data.lines.push(pastLine(past, day, currency));
       }
       const plan = purse.plan();

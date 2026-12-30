@@ -1,4 +1,4 @@
-import { addDays, daysBetween } from "../../shared/days.ts";
+import { addDays, shortDay, when } from "../../shared/days.ts";
 import { format } from "../../shared/money.ts";
 import type { Purse, RequestRow } from "../db/store.ts";
 import type { Plan } from "../engine/plan.ts";
@@ -7,20 +7,11 @@ import type { Question, Unclear } from "./note.ts";
 
 /** Every sentence PurseTalk says. They are built here from the person's own records, so an AI can't put a wrong amount or memory in one. */
 
-const dayName = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }), weekName = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" });
-export const shortDay = (day: string): string => dayName.format(Date.parse(day + "T00:00:00Z"));
-
-/** "today", "tomorrow", "on Friday" or "on Jan 8". */
-export function when(day: string, today: string): string {
-  const n = daysBetween(today, day);
-  return n === 0 ? "today" : n === 1 ? "tomorrow" : n > 1 && n < 7 ? `on ${weekName.format(Date.parse(day + "T00:00:00Z"))}` : `on ${shortDay(day)}`;
-}
-
 const list = (parts: string[]) => (parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`);
 
 export function leftLine(p: Plan, currency: string): string {
   const m = (n: number) => format(n, currency);
-  if (p.short) return `You are ${m(p.short)} short before payday. Pause a bill or move savings back.`;
+  if (p.short) return p.askPayday ? `Your pay isn’t written down yet, so ${m(p.short)} is still needed.` : `You are ${m(p.short)} short before payday. Pause a bill or move savings back.`;
   return p.over ? `That is ${m(p.over)} over today’s amount, so the days until payday get smaller.` : `You have ${m(p.left)} left today.`;
 }
 export const dailyLine = (p: Plan, currency: string): string => (p.short ? leftLine(p, currency) : `Your daily amount is now ${format(p.daily, currency)}.`);
@@ -36,10 +27,9 @@ export function decisionLines(d: Decision, p: Plan, currency: string, asking = f
 }
 
 const ENDS: Partial<Record<RequestRow["status"], string>> = { kept: "You waited, then didn’t need it.", part: "You took part of it.", dropped: "You let it go." };
-export function pastLine(r: RequestRow, day: string, currency: string): string {
-  const end = r.status === "urgent" ? `You said it was urgent: “${r.reason}”.` : r.status === "taken" ? (r.waitMinutes ? "You waited, then took it." : "You took it.") : (ENDS[r.status] ?? "");
-  return `On ${shortDay(day)} you wanted ${format(r.amount, currency)} for ${r.name}. ${end}`;
-}
+/** How an earlier want ended. */
+export const pastEnd = (r: RequestRow): string => r.status === "urgent" ? `You said it was urgent: “${r.reason}”.` : r.status === "taken" ? (r.waitMinutes ? "You waited, then took it." : "You took it.") : (ENDS[r.status] ?? "");
+export const pastLine = (r: RequestRow, day: string, currency: string): string => `On ${shortDay(day)} you wanted ${format(r.amount, currency)} for ${r.name}. ${pastEnd(r)}`;
 
 export function unclearLine(u: Unclear, currency: string, goals: string[]): string {
   switch (u.why) {
@@ -61,6 +51,11 @@ function billLine(purse: Purse, p: Plan, today: string): string {
   return `${next.name} is due ${when(next.nextDue, today)}${p.short || next.nextDue >= p.payday ? "" : " and the money for it is ready"}.`;
 }
 
+function payLine(purse: Purse, today: string): string {
+  const day = purse.payQuestion()!.day;
+  return `Payday ${day === today ? "is today" : `was ${shortDay(day)}`}. Is your pay in?`;
+}
+
 function greeting(purse: Purse, now: number): string {
   const { zone, name } = purse.user(), hour = Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: zone }).format(now));
   return `Good ${hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}${name ? `, ${name}` : ""}.`;
@@ -71,7 +66,7 @@ export function summary(purse: Purse, now: number): string[] {
   const { currency } = purse.user(), p = purse.plan(), today = purse.today(), wait = purse.waiting();
   return [
     greeting(purse, now), p.short || p.spentToday ? leftLine(p, currency) : `You have ${format(p.daily, currency)} for today.`,
-    ...(p.askPayday ? ["Payday has passed. Has your pay come in?"] : []), billLine(purse, p, today), ...(wait ? [`You are waiting on ${wait.name}, ${format(wait.amount, currency)}.`] : []),
+    ...(p.askPayday ? [payLine(purse, today)] : []), billLine(purse, p, today), ...(wait ? [`You are waiting on ${wait.name}, ${format(wait.amount, currency)}.`] : []),
   ];
 }
 

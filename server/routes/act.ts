@@ -1,4 +1,6 @@
-import { answeredLines, decisionLines } from "../ai/say.ts";
+import { answeredLines, dailyLine, decisionLines, leftLine, summary } from "../ai/say.ts";
+import { shortDay } from "../../shared/days.ts";
+import { format } from "../../shared/money.ts";
 import { Refused, type NewEntry, type Purse } from "../db/store.ts";
 import type { Action } from "../engine/types.ts";
 
@@ -20,6 +22,27 @@ export const DOES: Record<string, (p: Purse, key: string, b: Body) => void> = {
     if (!Array.isArray(b["items"]) || !b["items"].every(isObject)) throw wrong();
     p.add(key, b["items"].map((i) => pick(i, "name", "amount", "day", "income", "pay", "category", "cash", "billId", "tripId") as unknown as NewEntry));
   },
+  /** From the typed form, for when nobody can listen. It is kept in the conversation like a spoken note. */
+  write: (p, key, b) => {
+    const entries = p.add(`${key}.e`, [{ name: b["name"] as string, amount: b["amount"] as number }]);
+    p.keep(key, "", { lines: ["Written down from the form.", leftLine(p.plan(), p.user().currency)], entries });
+  },
+  pay: (p, key, b) => {
+    const last = p.history().find((e) => e.pay && !e.deleted), { currency } = p.user();
+    const entries = p.add(`${key}.e`, [{ name: last?.name ?? "Pay", income: true, pay: true, ...pick(b, "amount", "day") } as NewEntry]), plan = p.plan();
+    const then = plan.short ? leftLine(plan, currency) : `You have ${format(plan.daily, currency)} a day until ${shortDay(plan.payday)}.`;
+    p.keep(key, "", { lines: [`Your pay of ${format(b["amount"] as number, currency)} is written down.`, then], entries });
+  },
+  "pay.later": (p, key) => p.askPayTomorrow(key),
+  /** Yes or no to "Did you pay your bill X?". */
+  confirm: (p, key, b) => {
+    const c = p.message(id(b["id"]))?.data.confirm;
+    if (!c) throw new Refused("not-found");
+    if (b["yes"] !== true) return void p.keep(key, "", { lines: ["Okay, I didn’t write it down."] });
+    const entry = p.payBill(`${key}.pay`, c.billId, { amount: c.amount, day: c.day });
+    p.keep(key, "", { lines: ["Written down.", dailyLine(p.plan(), p.user().currency)], entries: [entry] });
+  },
+  summary: (p, key) => void p.keep(key, "", { lines: summary(p, p.now()) }),
   edit: (p, key, b) => p.edit(key, id(b["id"]), pick(b, "name", "amount", "category", "cash") as Parameters<Purse["edit"]>[2]),
   remove: (p, key, b) => p.remove(key, id(b["id"])),
   restore: (p, key, b) => p.restore(key, id(b["id"])),

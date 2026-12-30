@@ -38,3 +38,12 @@ export function isZone(v: unknown): v is string {
     return false;
   }
 }
+
+const dayName = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }), weekName = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" });
+export const shortDay = (day: string): string => dayName.format(Date.parse(day + "T00:00:00Z"));
+
+/** "today", "tomorrow", "on Friday" or "on Jan 8". */
+export function when(day: string, today: string): string {
+  const n = daysBetween(today, day);
+  return n === 0 ? "today" : n === 1 ? "tomorrow" : n > 1 && n < 7 ? `on ${weekName.format(Date.parse(day + "T00:00:00Z"))}` : `on ${shortDay(day)}`;
+}
