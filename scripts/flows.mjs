@@ -86,6 +86,10 @@ async function run(name, port, viewport, hasTouch) {
       await tap("Record"); await page.locator(".rec").waitFor(); await inView(); if (shots) await page.screenshot({ path: `${shots}/${name}-page-recording.png` }); await tap("Cancel"); await page.locator(".rec").waitFor({ state: "detached" });
       await tap("Record"); await page.waitForTimeout(1200); await tap("Stop and send"); await says("Coffee was 3"); await page.locator(".think").waitFor({ state: "detached" });
     }
+    if (await page.evaluate(() => typeof MediaRecorder === "undefined" || !("mediaDevices" in navigator))) { // the Safari engine on Linux has no recorder: the app must say so
+      await tap("Record"); await says("This browser can’t record. Please type instead.", toast);
+      await page.evaluate(() => { window.MediaRecorder = class {}; });
+    }
     await page.evaluate(() => Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: () => Promise.reject(new DOMException("no", "NotAllowedError")) } })); await tap("Record"); await popup("mic"); await tap("Type instead", dlg); await closed(); await page.waitForTimeout(100); assert.equal(await page.evaluate(() => document.activeElement?.id), "say");
   });
   await step("the AI is busy, the limit, and no connection", async () => {
