@@ -1,4 +1,4 @@
-import { addDays, daysBetween, monthLater, shortDay } from "../../shared/days.ts";
+import { addDays, daysBetween, shortDay } from "../../shared/days.ts";
 import { decimals, format, parse } from "../../shared/money.ts";
 import { makePlan, type Plan } from "../../server/engine/plan.ts";
 import type { Entry, Money } from "../../server/engine/types.ts";
@@ -57,7 +57,7 @@ export function planWith(s: State, change: { entry?: Partial<Entry> & Pick<Entry
 export const planPaid = (s: State, b: BillRow, amount: number, day: string): Plan => planWith(s, { entry: { amount, day, bucket: "bill", billId: b.id, billDue: b.nextDue } });
 export const planWithPay = (s: State, amount: number, day: string): Plan => planWith(s, { entry: { amount, day, bucket: "income", pay: true } });
 
-const NAMED: [RegExp, IconName][] = [[/lunch|dinner|breakfast|food|coffee|snack|restaurant/i, "food"], [/bus\b|taxi|fare|train|fuel|uber|transport/i, "bus"], [/grocer|market|shop/i, "cart"], [/gift|present/i, "gift"], [/rent\b|home|house/i, "home"]];
+const NAMED: [RegExp, IconName][] = [[/\b(lunch|dinner|breakfast|food|coffee|snack|restaurant)/i, "food"], [/\b(bus|taxi|fares?|trains?|fuel|uber|transport)\b/i, "bus"], [/\b(grocer|market|shop)/i, "cart"], [/\b(gift|present)/i, "gift"], [/\b(rent|home|house)\b/i, "home"]];
 export function iconOf(e: { name: string; category?: string; bucket?: string }): IconName {
   if (e.bucket === "income") return "inn";
   return NAMED.find(([word]) => word.test(e.name))?.[1] ?? (e.bucket === "bill" ? "bill" : (NAMED.find(([word]) => word.test(e.category ?? ""))?.[1] ?? "cart"));
@@ -77,7 +77,6 @@ export const keptLine = (r: { decidedAt: number | null; waitMinutes: number | nu
 
 /** The first day pay can have come in for the payday being asked about. */
 export const earliestPay = (payday: string): string => addDays(payday, -7);
-export const nextMonth = (day: string): string => monthLater(day, 1);
 
 const currencyNames = new Intl.DisplayNames("en", { type: "currency" }), countryNames = new Intl.DisplayNames("en", { type: "region" });
 /** Browsers still list money that is no longer in use. */

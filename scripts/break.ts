@@ -9,7 +9,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const PLAN = "server/engine/plan.ts", REQUEST = "server/engine/request.ts", STORE = "server/db/store.ts", OPEN = "server/db/open.ts", STEPS = "server/db/migrations.ts", BACKUP = "server/db/backup.ts", HTTP = "server/connectors/http.ts", VOICE = "server/connectors/deepgram.ts", LOCK = "server/connectors/lock.ts", QUEUE = "server/connectors/queue.ts", NOTE = "server/ai/note.ts", CHAIN = "server/ai/chain.ts", TALK = "server/ai/talk.ts", APP = "server/app.ts", PEOPLE = "server/people.ts", PICTURES = "server/routes/pictures.ts", MONEY = "shared/money.ts", DAYS = "shared/days.ts";
+const WORDS = "web/src/words.ts", PLAN = "server/engine/plan.ts", REQUEST = "server/engine/request.ts", STORE = "server/db/store.ts", OPEN = "server/db/open.ts", STEPS = "server/db/migrations.ts", BACKUP = "server/db/backup.ts", HTTP = "server/connectors/http.ts", VOICE = "server/connectors/deepgram.ts", LOCK = "server/connectors/lock.ts", QUEUE = "server/connectors/queue.ts", NOTE = "server/ai/note.ts", CHAIN = "server/ai/chain.ts", TALK = "server/ai/talk.ts", APP = "server/app.ts", PEOPLE = "server/people.ts", PICTURES = "server/routes/pictures.ts", MONEY = "shared/money.ts", DAYS = "shared/days.ts";
 
 /** What is switched off, in which file, the exact code, and what replaces it. */
 const RULES: [string, string, string, string][] = [
@@ -166,6 +166,14 @@ const RULES: [string, string, string, string][] = [
   ["ai: a purchase at the place of a trip", NOTE, "alone && near.length === 1 ? near[0] : undefined", "undefined"],
   ["ai: only when it is clear which purchase", NOTE, "alone && near.length === 1", "near.length === 1"],
   ["ai: 2 loaves for 5 is 5", NOTE, "return { value: v, from }; // ", "return { value: v * 2, from }; // "],
+  ["flow: only since the last payday", PLAN, "m.entries.filter((e) => e.day >= from)", "m.entries.filter(() => true)"],
+  ["flow: income is not spending", PLAN, 'if (e.bucket !== "income") by.set', "by.set"],
+  ["payday: \"not yet\" only lasts the day", STORE, "this.user().payLater === this.today()", 'this.user().payLater !== ""'],
+  ["screen: a paid bill in the what-if", WORDS, "bucket: \"bill\", billId: b.id", "bucket: \"daily\", billId: b.id"],
+  ["screen: pay in the what-if", WORDS, 'bucket: "income", pay: true', 'bucket: "income"'],
+  ["screen: a new balance in the what-if", WORDS, "amount: change.balance, day: s.today", "amount: s.plan.balance, day: s.today"],
+  ["screen: deleted lines in a day's total", WORDS, "list.filter((e) => !e.deleted), out", "list, out"],
+  ["screen: the rest of the categories", WORDS, "list.slice(2).reduce", "list.slice(3).reduce"],
 ];
 
 const root = join(import.meta.dirname, ".."), folder = mkdtempSync(join(tmpdir(), "pursetalk-break-"));
@@ -173,14 +181,14 @@ const wanted = RULES.filter(([name]) => name.includes(process.argv[2] ?? ""));
 
 function copy(name: string): string {
   const dir = join(folder, name);
-  for (const part of ["server", "shared", "tests", "package.json"]) cpSync(join(root, part), join(dir, part), { recursive: true });
+  for (const part of ["server", "shared", "tests", "web", "package.json"]) cpSync(join(root, part), join(dir, part), { recursive: true });
   symlinkSync(join(root, "node_modules"), join(dir, "node_modules"));
   return dir;
 }
 
-const TESTS = ["money", "days", "plan", "request", "store", "wait", "safety", "simulate", "connectors", "ai", "api", "attack"];
+const TESTS = ["money", "days", "plan", "request", "store", "wait", "safety", "simulate", "connectors", "ai", "api", "attack", "screens", "words"];
 /** The tests closest to a file. They run first; the others only run when these notice nothing. */
-const NEAR: [string, string[]][] = [["shared/", ["money", "days"]], ["server/engine/", ["plan", "request"]], ["server/db/", ["store", "wait", "safety"]], ["server/connectors/", ["connectors"]], ["server/ai/", ["ai"]], ["server/", ["api", "attack"]]];
+const NEAR: [string, string[]][] = [["web/", ["words"]], ["shared/", ["money", "days"]], ["server/engine/", ["plan", "request"]], ["server/db/", ["store", "wait", "safety"]], ["server/connectors/", ["connectors"]], ["server/ai/", ["ai"]], ["server/", ["api", "attack"]]];
 
 async function runFor(dir: string, file: string) {
   const near = NEAR.find(([start]) => file.startsWith(start))?.[1] ?? TESTS, first = await run(dir, near);
