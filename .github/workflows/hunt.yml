@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -19,4 +19,4 @@ jobs:
           node-version: 24
       - run: npm ci --no-audit --no-fund && npx playwright install --with-deps webkit
       - run: npm run build
-      - run: node scripts/hunt.mjs
+      - run: BROWSERS=webkit npm run data

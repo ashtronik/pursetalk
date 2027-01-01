@@ -11,6 +11,19 @@ const safari = process.env.BROWSERS === "webkit"; // Safari's engine has no pret
 const browser = safari ? await webkit.launch() : await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
 const POPS = ["ask", "afford", "done", "urgent", "receipt", "mic", "pay", "balance", "delete", "limit", "entry", "paid", "move", "bill", "goal", "trip", "draft"];
 
+/** GitHub's machine has no graphics card: Linux prepares every kind of shadow in software the first time it is drawn, and the page stands still meanwhile, up to 6 s (measured Jan 1, 2027).
+ *  That is the machine, not the app, so each page is drawn once before anything is timed. It ends when the page draws smoothly, and fails when it never does. */
+async function firstDraw(name, site, viewport, hasTouch) {
+  const context = await browser.newContext({ viewport, hasTouch, isMobile: hasTouch }), page = await context.newPage(), start = Date.now();
+  page.setDefaultTimeout(30_000);
+  for (const path of ["/", "/home", "/talk", "/plan"]) {
+    await page.goto(site + path); await page.locator("h1").first().waitFor({ state: "attached" });
+    await page.evaluate(() => new Promise((go, no) => { let last = performance.now(), smooth = 0; const end = last + 25_000, tick = () => { const t = performance.now(); smooth = t - last < 200 ? smooth + 1 : 0; last = t; if (smooth >= 10) go(); else if (t > end) no(new Error("the page never drew smoothly")); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); }));
+  }
+  console.log(`${name}: drawing the pages for the first time took ${Date.now() - start} ms`);
+  await context.close();
+}
+
 async function run(name, port, viewport, hasTouch) {
   const site = `http://localhost:${port}`, server = spawn(process.execPath, ["scripts/practice.ts"], { env: { ...process.env, PORT: String(port), DAY: "2026-12-29" }, stdio: ["ignore", "pipe", "inherit"] });
   await new Promise((go, no) => { server.stdout.once("data", go); server.once("exit", () => no(new Error("The practice app stopped."))); });
@@ -36,8 +49,9 @@ async function run(name, port, viewport, hasTouch) {
   const open = async (label) => { await (hasTouch ? page.locator(".tabs.btm") : page.locator(".side")).getByRole("link", { name: label, exact: true }).click(); await page.locator(`h1`).waitFor({ state: "attached" }); };
   const step = async (what, work) => { try { await work(); } catch (e) { faults.push(`${name}: ${what}: ${e.message.slice(0, 4000)}`); await page.screenshot({ path: `${shots || "."}/fault-${name}-${faults.length}.png` }).catch(() => undefined); await page.keyboard.press("Escape"); await page.waitForTimeout(300); await page.keyboard.press("Escape"); } };
 
+  if (safari) await step("drawing the pages once", () => firstDraw(name, site, viewport, hasTouch));
   await step("trying it from the front page", async () => {
-    await page.goto(site); await link("Try it"); await says("Step 1 of 2");
+    await page.goto(site); const ready = Date.now(); await link("Try it"); if (safari) console.log(`${name}: the first click took ${Date.now() - ready} ms`); await says("Step 1 of 2");
     await page.getByLabel("In your account now").fill("abc"); await tap("Next"); await says("Add what is in your account now");
     await page.getByLabel("In your account now").fill("1912"); await page.getByLabel("Next payday").fill("2020-01-01"); await tap("Next"); await says("Choose a payday after today");
     await page.reload(); await tap("Next"); await says("Step 2 of 2");
