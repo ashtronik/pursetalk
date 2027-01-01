@@ -2,7 +2,7 @@
 
 **Talk it over before you spend it.** PurseTalk is a personal money agent that lives on a Fly.io Sprite. Tell it what you earn, spend and owe, by voice or typing. It works out what is safe to spend today, and when you want something bigger, it asks you to sleep on it.
 
-**Try it, no sign-up:** https://money-guardian-caoyr.sprites.app
+**Try it, no sign-up:** https://pursetalk.vercel.app (opens the app on its Sprite, https://money-guardian-caoyr.sprites.app)
 
 Built for Fly.io's Hack-mas 2026.
 
