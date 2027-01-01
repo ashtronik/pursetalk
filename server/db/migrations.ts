@@ -125,4 +125,13 @@ CREATE INDEX sessions_account ON sessions (account_id);
 `,
 
   `ALTER TABLE users ADD COLUMN pay_later TEXT NOT NULL DEFAULT '';`,
+
+  // One report a month. "salt" makes its key different from every other: a new report gets a new one, and the old file stays shut for good.
+  `
+CREATE TABLE reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ${PERSON}, created_at INTEGER NOT NULL, month TEXT NOT NULL, name TEXT NOT NULL UNIQUE,
+  salt BLOB NOT NULL CHECK (length(salt) = 32), print BLOB NOT NULL, box_id TEXT, locked BLOB,
+  CHECK ((box_id IS NULL) <> (locked IS NULL)), UNIQUE (user_id, month)
+) STRICT;
+`,
 ];

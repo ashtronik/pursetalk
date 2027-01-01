@@ -67,6 +67,11 @@ export const DOES: Record<string, (p: Purse, key: string, b: Body) => void> = {
     if (b["answer"] !== "keep" && b["answer"] !== "pause" && b["answer"] !== "aside") throw wrong();
     p.answerWorry(key, id(b["id"]), b["answer"]);
   },
+  "check-up": (p, key, b) => {
+    const { pause, keep } = b;
+    if (!Array.isArray(pause) || !Array.isArray(keep) || pause.length + keep.length > 200) throw wrong();
+    p.checkUp(key, pause.map(id), keep.map(id));
+  },
   "bill.remove": (p, key, b) => p.removeBill(key, id(b["id"])),
   "bill.restore": (p, key, b) => p.restoreBill(key, id(b["id"])),
   "goal.add": (p, key, b) => void p.addGoal(key, pick(b, "name", "target", "elsewhere") as Parameters<Purse["addGoal"]>[1]),

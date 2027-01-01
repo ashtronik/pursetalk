@@ -176,6 +176,23 @@ const RULES: [string, string, string, string][] = [
   ["screen: the rest of the categories", WORDS, "list.slice(2).reduce", "list.slice(3).reduce"],
   ["offline: one sending at a time", OUTBOX, "(flushing ??= flush()", "(flushing = flush()"],
   ["offline: only what was sent is taken off", OUTBOX, "w.body.key !== body.key", "false"],
+  ["extras: a year is twelve months", "server/extras/checkup.ts", "month * 12", "month * 10"],
+  ["extras: paused ones are not in the total", "server/extras/checkup.ts", "rows.filter((b) => !b.paused)", "rows"],
+  ["extras: what a price rise adds", "server/extras/checkup.ts", "(0, b.amount - b.was) * 12", "(0, b.amount - b.was)"],
+  ["extras: the forecast of a pause", WORDS, 'change.paused && b.kind === "sub"', 'change.paused && b.kind === "bill"'],
+  ["extras: cancel before the next payment", WORDS, "b.nextDue > today ? `Cancel", "b.nextDue >= today ? `Cancel"],
+  ["extras: a check-up is only for subscriptions", STORE, 'if (this.bill(id).kind !== "sub")', "if (false)"],
+  ["extras: keep and pause at once", STORE, "if (new Set([...pause, ...keep]).size !== pause.length + keep.length)", "if (false)"],
+  ["extras: a report holds its own month", "server/extras/report.ts", "e.day.startsWith(`${month}-`)", "e.day >= month"],
+  ["extras: bills are counted once", "server/extras/report.ts", 'e.bucket === "bill" || e.category === "Bills"', 'e.bucket === "bill"'],
+  ["extras: early in a month, the finished one", "server/extras/report.ts", "<= 10", "<= 0"],
+  ["extras: typed words are harmless", "server/extras/report.ts", "<td>${safe(e.name)}", "<td>${e.name}"],
+  ["extras: a report may do nothing else", "server/extras/report.ts", `sandbox: ["allow-scripts", "allow-modals"]`, `sandbox: ["allow-scripts", "allow-modals", "allow-same-origin"]`],
+  ["extras: a report's key is its own", STORE, 'hkdfSync("sha256", this.fileKey(), salt,', 'hkdfSync("sha256", this.fileKey(), new Uint8Array(0),'],
+  ["extras: a report's key is the person's", STORE, 'hkdfSync("sha256", this.fileKey(), salt,', 'hkdfSync("sha256", new Uint8Array(32), salt,'],
+  ["extras: nothing new, nothing sent", STORE, "if (saved) return { name: null };", ""],
+  ["extras: reports belong to one person", STORE, "SELECT * FROM reports WHERE user_id = :me AND month", "SELECT * FROM reports WHERE (user_id = :me OR 1) AND month"],
+  ["extras: reports go with the person", BACKUP, '"reports", ', ""],
 ];
 
 const root = join(import.meta.dirname, ".."), folder = mkdtempSync(join(tmpdir(), "pursetalk-break-"));
@@ -188,9 +205,9 @@ function copy(name: string): string {
   return dir;
 }
 
-const TESTS = ["money", "days", "plan", "request", "store", "wait", "safety", "simulate", "connectors", "ai", "api", "attack", "screens", "words", "outbox"];
+const TESTS = ["money", "days", "plan", "request", "store", "wait", "safety", "simulate", "connectors", "ai", "api", "attack", "screens", "words", "outbox", "extras"];
 /** The tests closest to a file. They run first; the others only run when these notice nothing. */
-const NEAR: [string, string[]][] = [["web/", ["words", "outbox"]], ["shared/", ["money", "days"]], ["server/engine/", ["plan", "request"]], ["server/db/", ["store", "wait", "safety"]], ["server/connectors/", ["connectors"]], ["server/ai/", ["ai"]], ["server/", ["api", "attack"]]];
+const NEAR: [string, string[]][] = [["web/", ["words", "outbox", "extras"]], ["server/extras/", ["extras"]], ["shared/", ["money", "days"]], ["server/engine/", ["plan", "request"]], ["server/db/", ["store", "wait", "safety", "extras"]], ["server/connectors/", ["connectors"]], ["server/ai/", ["ai"]], ["server/", ["api", "attack"]]];
 
 async function runFor(dir: string, file: string) {
   const near = NEAR.find(([start]) => file.startsWith(start))?.[1] ?? TESTS, first = await run(dir, near);

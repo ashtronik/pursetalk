@@ -61,7 +61,7 @@ export class People {
     return together(this.db, () => {
       const now = this.clock(), d = sample(localDay(now, zoneOf(s)), s.currency), id = createUser(this.db, { ...plain(s), waitMinutes: 180, demo: true, name: d.name }, this.clock);
       const at = (ago: number) => new Purse(this.db, id, () => now - ago * DAY), p = this.purse(id);
-      for (const { ago, ...e } of d.entries) at(ago).add(`seed ${e.name}`, [e]);
+      for (const [n, { ago, ...e }] of d.entries.entries()) at(ago).add(`seed ${n}`, [e]);
       for (const w of d.wants) {
         const r = at(w.ago).ask(`seed ask ${w.name}`, w);
         at(w.ago).answer(`seed wait ${w.name}`, r.id, "wait");

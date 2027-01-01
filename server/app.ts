@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -25,6 +25,7 @@ import { openWorkos } from "./connectors/workos.ts";
 import { Backups } from "./db/backup.ts";
 import { openDb, together, type Db } from "./db/open.ts";
 import { Refused, type Purse } from "./db/store.ts";
+import { monthToShow, reportLook } from "./extras/report.ts";
 import { People, type Session, type Setup } from "./people.ts";
 import { DOES } from "./routes/act.ts";
 import { Drafts, kindOf, type Picture } from "./routes/pictures.ts";
@@ -70,12 +71,18 @@ class No extends Error {
   }
 }
 
+/** The built screens' own font, or null before they are built. */
+function ownFont(web: string): Buffer | null {
+  const at = join(web, "assets"), file = existsSync(at) ? readdirSync(at).find((f) => /^hanken-grotesk-latin-wght-normal.*\.woff2$/.test(f)) : undefined;
+  return file === undefined ? null : readFileSync(join(at, file));
+}
+
 export function openApp({ data, web, config, clock = Date.now, ipHeader = "", timers = true }: Options): Services {
   const memoryOnly = data === ":memory:";
   if (!memoryOnly) mkdirSync(data, { recursive: true, mode: 0o700 });
   const db = openDb(memoryOnly ? data : join(data, "purse.db")), backups = new Backups(db, memoryOnly ? null : join(data, "backups"), clock), meter = new Meter(db, clock);
   const memory = openMemory(config), box = openBox(config), workos = openWorkos(config), voice = new Voice(config), drafts = new Drafts(clock);
-  const chain = new Chain(providers(config), meter, clock), talk = new Talk({ chain, find: memory.find }), samples = new Map<number, string>();
+  const chain = new Chain(providers(config), meter, clock), talk = new Talk({ chain, find: memory.find }), samples = new Map<number, string>(), look = reportLook(ownFont(web));
 
   const queue = new Queue(db, {
     async remember(d) {
@@ -85,6 +92,10 @@ export function openApp({ data, web, config, clock = Date.now, ipHeader = "", ti
     async upload(d) {
       const { userId, fileId } = d as { userId: number; fileId: number }, p = people.purse(userId), f = p.waitingFile(fileId);
       if (f) p.fileMoved(fileId, await box.save(p.user().space, f.name, f.locked));
+    },
+    async "upload-report"(d) {
+      const { userId, name } = d as { userId: number; name: string }, p = people.purse(userId), f = p.waitingReport(name);
+      if (f) p.reportMoved(name, await box.save(p.user().space, name, f.locked));
     },
     "forget-memory": (d) => memory.empty((d as { space: string }).space),
     "forget-sign-in": (d) => workos.remove((d as { workosId: string }).workosId),
@@ -142,6 +153,7 @@ export function openApp({ data, web, config, clock = Date.now, ipHeader = "", ti
   const app = new Hono();
   /** Whatever is in somebody's file, the browser gives it no rights. The first rule here has the last word. */
   app.use("/api/file/*", secureHeaders({ contentSecurityPolicy: { defaultSrc: ["'none'"], sandbox: [] } }));
+  app.use("/api/report/*", secureHeaders({ contentSecurityPolicy: look.rules }));
   app.use(secureHeaders({
     contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", "blob:", "data:"], mediaSrc: ["'self'", "blob:"], objectSrc: ["'none'"], frameAncestors: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"] },
     permissionsPolicy: { microphone: ["self"], camera: [], geolocation: [] },
@@ -239,6 +251,12 @@ export function openApp({ data, web, config, clock = Date.now, ipHeader = "", ti
         }
       });
       work();
+    } else if (what === "report") {
+      together(db, () => {
+        const { name } = p.saveReport(`${key}.m`, b["month"]);
+        if (name) queue.add("upload-report", { userId: p.id, name }, p.id);
+      });
+      work();
     } else {
       const act = typeof what === "string" && Object.hasOwn(DOES, what) ? DOES[what] : undefined;
       if (!act) throw new No(400, "bad-input", "That can’t be done.");
@@ -329,6 +347,14 @@ export function openApp({ data, web, config, clock = Date.now, ipHeader = "", ti
     const { p } = await mine(c), entry = c.req.param("entry"), f = await p.file(/^\d{1,9}$/.test(entry) ? Number(entry) : -1, box.read);
     return c.body(new Uint8Array(f.bytes), 200, { "Content-Type": f.type, "Content-Disposition": f.type === "application/pdf" ? `attachment; filename="receipt-${entry}.pdf"` : "inline" });
   });
+
+  const showReport = (p: Purse, month: string) => ({ months: p.months(), month, ...p.report(month) });
+  app.get("/api/report", async (c) => {
+    const { p } = await mine(c), month = monthToShow(p.months(), p.today());
+    return c.json(month === null ? { months: [], month } : showReport(p, month));
+  });
+  app.get("/api/report/:month", async (c) => c.json(showReport((await mine(c)).p, c.req.param("month"))));
+  app.get("/api/report/:month/file", async (c) => c.html(look.page(await (await mine(c)).p.reportFile(c.req.param("month"), box.read))));
 
   app.all("/api/*", () => {
     throw new No(404, "not-found", "That isn’t here.");

@@ -17,6 +17,10 @@ export function sample(today: string, currency: string) {
     entries: [
       { ago: 14, name: "Salary", amount: minor(2600), income: true, pay: true }, { ago: 3, name: "Birthday present", amount: minor(25), category: "Gifts" },
       { ago: 1, name: "Taxi home", amount: minor(14), category: "Transport", cash: true }, { ago: 1, name: "Groceries", amount: minor(34.2), category: "Food" },
+      // The pay month before, so that a monthly report has something to tell. It changes nothing in today's plan.
+      { ago: 16, name: "Dinner with Ada", amount: minor(38.5), category: "Food" }, { ago: 18, name: "Cinema", amount: minor(14), category: "Fun" }, { ago: 20, name: "Market shopping", amount: minor(62.75), category: "Food" },
+      { ago: 22, name: "Train ticket", amount: minor(21), category: "Transport" }, { ago: 24, name: "Pharmacy", amount: minor(17.4), category: "Health" }, { ago: 26, name: "Winter boots", amount: minor(74), category: "Clothes" },
+      { ago: 28, name: "Bus pass", amount: minor(30), category: "Transport", cash: true },
     ],
     wants: [
       { ago: 5, name: "Speaker", amount: minor(65), said: "I want a speaker, mine sounds old", end: "keep" }, { ago: 2, name: "Winter jacket", amount: minor(80), said: "I want a winter jacket, there is a sale", end: "keep" },

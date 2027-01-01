@@ -12,7 +12,7 @@ test("Try it gives a visitor a private purse that looks like the approved previe
   assert.deepEqual([(await b.get("/api/me")).status, (await b.get("/api/me")).body.error], [401, "signed-out"]);
   const r = await b.post("/api/try", setup());
   assert.deepEqual([r.body.user!.name, r.body.user!.demo, r.body.plan!.daily, r.body.talk!.left], ["Dana", true, 3000, 12]);
-  assert.deepEqual(r.body.entries!.map((e) => e.name), ["Groceries", "Taxi home", "Birthday present", "Salary"]);
+  assert.deepEqual(r.body.entries!.map((e) => e.name), ["Groceries", "Taxi home", "Birthday present", "Salary", "Dinner with Ada", "Cinema", "Market shopping", "Train ticket", "Pharmacy", "Winter boots", "Bus pass"]);
   assert.equal(r.body.kept!.total, 14500);
   assert.match(r.raw.headers.get("set-cookie")!, /HttpOnly/i);
   assert.match(r.raw.headers.get("set-cookie")!, /SameSite=Lax/i);

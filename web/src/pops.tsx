@@ -1,14 +1,15 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { addDays, localDay, shortDay } from "../../shared/days.ts";
+import { addDays, localDay, monthTitle, shortDay } from "../../shared/days.ts";
 import { CATEGORIES } from "../../shared/categories.ts";
 import { format, parse } from "../../shared/money.ts";
 import { dailyIfTaken } from "../../server/engine/plan.ts";
-import { api, type BillRow, sayOf } from "./api.ts";
+import { checkup } from "../../server/extras/checkup.ts";
+import { api, type BillRow, type MonthReport, sayOf } from "./api.ts";
 import { Buddy, Icon, Jar, Leaf, Thing } from "./art.tsx";
 import { go } from "./nav.tsx";
 import { Btn, Field, IconBtn, MoneyField, Pick, SignIn, Switch } from "./parts.tsx";
 import { useApp, usePurse, type DraftBill, type Pop, zone } from "./purse.tsx";
-import { dailyChange, earliestPay, parseBalance, planPaid, planWith, planWithPay, shortLine, typed, waitWords } from "./words.ts";
+import { checkupLines, dailyChange, earliestPay, isLong, isLongName, parseBalance, planPaid, planWith, planWithPay, shortLine, topCategories, typed, waitWords } from "./words.ts";
 
 /** Every pop-up. Each one can be closed with its ×, with Esc, and by pressing beside it. */
 
@@ -224,11 +225,42 @@ const Mic = () => { const { close } = useApp(); return <><p>PurseTalk can’t he
 function Delete() {
   const { forgotten, close } = useApp(), [word, setWord] = useState(""), { form, error } = useWork();
   const submit = form(async () => { if (word !== "DELETE") throw new Wrong("Type DELETE in capitals to confirm."); const done = await api.forget(); forgotten(done.memory && done.signIn ? "Everything was deleted." : "Your purse and its key are deleted. The last copies elsewhere are being removed now."); });
-  return <form noValidate onSubmit={submit}><div className="mid"><Thing name="key" /></div><p>Entries, bills, goals, receipts and your sign-in are removed. Your file key is destroyed, so saved receipts can’t be opened again. This can’t be undone.</p><Field label="Type DELETE to confirm" autoCapitalize="characters" value={word} onChange={(e) => setWord(e.target.value)} /><div className="opts"><Btn look="dan" submit>Delete my data</Btn><Btn look="sec" onClick={close}>Keep my data</Btn></div>{error}</form>;
+  return <form noValidate onSubmit={submit}><div className="mid"><Thing name="key" /></div><p>Entries, bills, goals, receipts, reports and your sign-in are removed. Your file key is destroyed, so saved receipts and reports can’t be opened again. This can’t be undone.</p><Field label="Type DELETE to confirm" autoCapitalize="characters" value={word} onChange={(e) => setWord(e.target.value)} /><div className="opts"><Btn look="dan" submit>Delete my data</Btn><Btn look="sec" onClick={close}>Keep my data</Btn></div>{error}</form>;
 }
 function Limit() {
   const { s, close } = useApp();
   return <><div className="mid"><Buddy mood="sleep" /></div><p>{s?.user.demo ? "Demo visitors get" : "You get"} {s?.talk.limit} messages a day. You can still use every screen and write things down with the form.</p><div className="opts"><Btn look="pri" onClick={() => { close(); go("/talk"); }}>Use the form</Btn>{s?.user.demo && <SignIn look="sec">Sign in</SignIn>}<Btn look="txt" onClick={close}>Close</Btn></div></>;
+}
+
+function CheckUp() {
+  const { act, close, note } = useApp(), s = usePurse(), { currency } = s.user, m = (n: number) => format(n, currency), c = checkup(s.bills), { form, error } = useWork();
+  const [paused, setPaused] = useState<ReadonlySet<number>>(() => new Set(c.rows.filter((b) => b.paused).map((b) => b.id))), says = checkupLines(s, paused);
+  const choose = (id: number, pause: boolean) => setPaused((old) => { const now = new Set(old); if (pause) now.add(id); else now.delete(id); return now; });
+  const submit = form(async () => { const ids = c.rows.map((b) => b.id), now = await act("check-up", { pause: ids.filter((id) => paused.has(id)), keep: ids.filter((id) => !paused.has(id)) }); close(); note(says.result ? `Saved. ${dailyChange(s.plan, now.plan, currency)}` : "Nothing changed. Good to know you still want them."); });
+  return (
+    <form noValidate onSubmit={submit}><div className="ckh"><p className={`big num${m(c.year).length > 11 ? " lg" : ""}`}>{m(c.year)} <span className="nb">a year</span></p><p>{c.active} {c.active === 1 ? "subscription" : "subscriptions"}, <span className="num">{m(c.month)}</span> a month</p></div>
+      <ul className="subs">{c.rows.map((b) => <li key={b.id} className={[isLong(m(b.year)) || isLongName(b.name) ? "lg far" : "", b.more ? "lg" : ""].join(" ").trim()}><div className="sn"><b>{b.name}</b>{b.more > 0 && <small>Went up from {m(b.was!)}. That is {m(b.more)} more a year.</small>}</div><div className="sp"><b className="num">{m(b.amount)} a month</b><small className="num">{m(b.year)} a year</small></div>
+        <div className="seg2" role="group" aria-label={`${b.name}: keep or pause`}><button type="button" aria-pressed={!paused.has(b.id)} onClick={() => choose(b.id, false)}>Keep</button><button type="button" aria-pressed={paused.has(b.id)} onClick={() => choose(b.id, true)}>Pause</button></div></li>)}</ul>
+      <div aria-live="polite">{says.result && <div className="ckr"><p>{says.result}</p>{says.cancel.map((l) => <p key={l}>{l}</p>)}</div>}</div>
+      <div className="opts"><Btn look="pri" submit>{says.button}</Btn><Cancel>Close</Cancel></div>{error}</form>
+  );
+}
+
+function MonthlyReport() {
+  const { act } = useApp(), { currency } = usePurse().user, m = (n: number) => format(n, currency), [got, setGot] = useState<MonthReport | null>(null), { doing, error } = useWork();
+  const load = doing(async () => { setGot(await api.report()); }), first = useRef(load);
+  useEffect(() => void first.current(), []);
+  if (!got) return <><p className="mut" role="status">Adding up your month…</p>{error}<div className="opts"><Btn look="sec" onClick={load}>Try again</Btn><Cancel>Close</Cancel></div></>;
+  if (got.month === null) return <><p>Nothing is written down yet.</p><div className="opts"><Cancel>Close</Cancel></div></>;
+  const { month, report: r, saved } = got, kept = r.kept.reduce((n, k) => n + k.amount, 0), line = (name: string, n: number, look = "") => <li key={name} className={look}><span>{name}</span><b className="num">{m(n)}</b></li>;
+  const show = (to: string) => doing(async () => { setGot(await api.report(to)); });
+  const save = doing(async () => { await act("report", { month }); setGot(await api.report(month)); });
+  return (
+    <><Pick label="Month" options={got.months.map((x): [string, string] => [x, monthTitle(x)])} value={month} onChange={(to) => void show(to)()} />
+      <div className="rpaper"><ul className="torn"><>{line("Money in", r.in, "m")}{line("Money out", r.out, "m")}</>{topCategories(r.categories).map(([name, n], i) => line(name, n, i ? "" : "cut"))}{line("Bills paid", r.bills, "cut")}{line("Kept by waiting", kept, "kept")}</ul></div>
+      <p className="locked"><Icon name="lock" /><span>{saved ? "Saved. " : ""}Locked with your own key, then kept in Box. It opens only here, for you.</span></p>
+      <div className="opts">{saved ? <a className="btn pri" href={`/api/report/${month}/file`} target="_blank" rel="noreferrer"><span>Open report</span></a> : <Btn look="pri" onClick={save}>Save report</Btn>}<Cancel>Close</Cancel></div>{error}</>
+  );
 }
 
 export function Pops() {
@@ -262,6 +294,8 @@ export function Pops() {
       case "move": return [`Move money: ${s.goals.find((g) => g.id === p.id)?.name ?? ""}`, <Move key="m" id={p.id} />];
       case "trip": return [p.id === undefined ? "Plan a trip" : "Trip budget", <Trip key="t" id={p.id} />];
       case "receipt": return receipt ? ["Is this right?", <CheckReceipt key="c" />] : ["Add a transfer receipt", <AddReceipt key="r" />];
+      case "checkup": return ["Subscription check-up", <CheckUp key="u" />];
+      case "report": return ["Monthly report", <MonthlyReport key="o" />];
       case "mic": return ["Your microphone", <Mic key="i" />];
       case "delete": return ["Delete all your data?", <Delete key="x" />];
       case "limit": return ["That’s all the talking for today", <Limit key="n" />];
