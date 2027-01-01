@@ -12,6 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2, 3, 4]
+        mode: [plain, app, warm]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -19,4 +20,4 @@ jobs:
           node-version: 24
       - run: npm ci --no-audit --no-fund && npx playwright install --with-deps webkit
       - run: npm run build
-      - run: TIMES=40 node scripts/hunt.mjs
+      - run: MODE=${{ matrix.mode }} node scripts/hunt.mjs
