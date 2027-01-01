@@ -34,7 +34,7 @@ async function run(name, port, viewport, hasTouch) {
   /** The conversation scrolls inside the page on a laptop, so its box to type in is always in view. */
   const inView = async () => { const box = await page.locator(".comp").boundingBox(); assert.ok(box && box.y > viewport.height / 2 && box.y + box.height <= viewport.height, `the box to type in is in view, not at ${box?.y}`); };
   const open = async (label) => { await (hasTouch ? page.locator(".tabs.btm") : page.locator(".side")).getByRole("link", { name: label, exact: true }).click(); await page.locator(`h1`).waitFor({ state: "attached" }); };
-  const step = async (what, work) => { try { await work(); } catch (e) { faults.push(`${name}: ${what}: ${e.message.split("\n").slice(0, 4).join(" ").slice(0, 700)}`); await page.screenshot({ path: `${shots || "."}/fault-${name}-${faults.length}.png` }).catch(() => undefined); await page.keyboard.press("Escape"); await page.waitForTimeout(300); await page.keyboard.press("Escape"); } };
+  const step = async (what, work) => { try { await work(); } catch (e) { faults.push(`${name}: ${what}: ${e.message.slice(0, 4000)}`); await page.screenshot({ path: `${shots || "."}/fault-${name}-${faults.length}.png` }).catch(() => undefined); await page.keyboard.press("Escape"); await page.waitForTimeout(300); await page.keyboard.press("Escape"); } };
 
   await step("trying it from the front page", async () => {
     await page.goto(site); await link("Try it"); await says("Step 1 of 2");

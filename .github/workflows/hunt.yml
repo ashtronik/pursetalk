@@ -1,0 +1,22 @@
+name: Hunt
+on:
+  push:
+    branches: [fix/safari-try-it]
+permissions:
+  contents: read
+jobs:
+  hunt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund && npx playwright install --with-deps webkit
+      - run: npm run build
+      - run: TIMES=40 node scripts/hunt.mjs
