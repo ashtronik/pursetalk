@@ -1,7 +1,7 @@
 import { addDays, shortDay, when } from "../../shared/days.ts";
 import { format } from "../../shared/money.ts";
 import type { Purse, RequestRow } from "../db/store.ts";
-import type { Plan } from "../engine/plan.ts";
+import { dailyTomorrow, type Plan } from "../engine/plan.ts";
 import type { Decision } from "../engine/request.ts";
 import type { Question, Unclear } from "./note.ts";
 
@@ -21,7 +21,7 @@ export function decisionLines(d: Decision, p: Plan, currency: string, asking = f
   if (d.kind === "fits") return [`Yes. You’${asking ? "d" : "ll"} have ${m(d.leftAfter)} left for today.`];
   const t = d.touches, parts: [number, string][] = [[t.plans, "trip budgets"], [t.savings, "savings"], [t.bills, "bills"]];
   const from = list(parts.filter(([n]) => n > 0).map(([n, what]) => `${m(n)} from your ${what}`));
-  const start = p.left ? `That is more than the ${m(p.left)} you have left today.` : "Today’s amount is already used.";
+  const start = p.left ? `That is more than the ${m(p.left)} you have left today.` : p.spentToday ? "Today’s amount is already used." : "You have nothing to spend today.";
   if (from || t.beyond) return [start, `It would take ${[from, t.beyond && `${m(t.beyond)} you don’t have`].filter(Boolean).join(", and ")}.`];
   return [start, `Your bills and savings stay covered, but each day until payday would drop from ${m(d.dailyNow)} to ${m(d.dailyIfTaken)}.`];
 }
@@ -70,11 +70,18 @@ export function summary(purse: Purse, now: number): string[] {
   ];
 }
 
+/** How the money until payday is shared out. The parts always add up to it, also when something was spent today. */
+function untilPayday(p: Plan, m: (n: number) => string): string {
+  if (!p.spentToday) return `That is ${m(p.daily)} a day for ${p.days} ${p.days === 1 ? "day" : "days"}.`;
+  if (p.days === 1) return "That is for the rest of today.";
+  return p.left ? `That is ${m(p.left)} more today, then ${m(p.daily)} a day.` : `Today’s amount is used, so that is ${m(dailyTomorrow(p))} a day from tomorrow.`;
+}
+
 export function answerLines(q: Question, purse: Purse, now: number): string[] {
   const { currency, zone } = purse.user(), p = purse.plan(), today = purse.today(), m = (n: number) => format(n, currency);
   switch (q) {
     case "left": return [leftLine(p, currency)];
-    case "payday": return p.short ? [leftLine(p, currency)] : [`Until payday on ${shortDay(p.payday)} you can spend ${m(Math.max(0, p.safe - p.spentToday))}.`, `That is ${m(p.daily)} a day for ${p.days} ${p.days === 1 ? "day" : "days"}.`];
+    case "payday": return p.short ? [leftLine(p, currency)] : [`Until payday on ${shortDay(p.payday)} you can spend ${m(Math.max(0, p.safe - p.spentToday))}.`, untilPayday(p, m)];
     case "bills": {
       const due = purse.bills().filter((b) => !b.paused && b.nextDue < p.payday);
       return [billLine(purse, p, today), ...(due.length ? [`Before payday: ${list(due.map((b) => `${b.name} ${m(b.amount)}`))}.`] : [])];

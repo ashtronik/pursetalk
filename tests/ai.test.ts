@@ -5,12 +5,12 @@ import { Meter } from "../server/ai/meter.ts";
 import { check, Nonsense, prompt, type Reading } from "../server/ai/note.ts";
 import { hide, numbersIn } from "../server/ai/numbers.ts";
 import { checkReceipt } from "../server/ai/receipt.ts";
-import { aloud } from "../server/ai/say.ts";
+import { aloud, decisionLines } from "../server/ai/say.ts";
 import { Talk } from "../server/ai/talk.ts";
 import { Down } from "../server/connectors/http.ts";
 import { openDb } from "../server/db/open.ts";
 import { parse } from "../shared/money.ts";
-import { Clock, HOUR, key, samplePurse } from "./db.ts";
+import { Clock, HOUR, key, newPurse, samplePurse } from "./db.ts";
 import { grade, known, TODAY } from "./grade.ts";
 import { NOTES, type Note } from "./notes.ts";
 
@@ -384,4 +384,19 @@ test("every sentence with money in it can be read aloud", () => {
   assert.equal(aloud("It costs ₦4,500.50.", "NGN"), "It costs 4,500.50 Nigerian nairas.");
   assert.equal(aloud("KSh 1.00 left, was ¥5", "KES"), "1 Kenyan shilling left, was ¥5");
   assert.equal(aloud("Lunch. “Mine broke.”", "USD"), "Lunch. Mine broke.");
+});
+
+test("talking: the amounts until payday add up after spending too", async () => {
+  const after = async (...spent: number[]) => {
+    const t = talker([...spent.map((amount) => reply([{ amount }])), reply([], "payday")]);
+    for (const n of spent) await t.say(`Lunch was ${n}`);
+    return (await t.say("How much until payday?")).data.lines.join(" ");
+  };
+  assert.equal(await after(12), "Until payday on Jan 15 you can spend $498.00. That is $18.00 more today, then $30.00 a day.");
+  assert.equal(await after(50), "Until payday on Jan 15 you can spend $460.00. Today’s amount is used, so that is $28.75 a day from tomorrow.");
+});
+
+test("talking: an empty purse isn't told that today's amount was used", () => {
+  const { purse } = newPurse({ balance: 0 }), lines = decisionLines(purse.check(8000), purse.plan(), "USD");
+  assert.deepEqual(lines, ["You have nothing to spend today.", "It would take $80.00 you don’t have."]);
 });

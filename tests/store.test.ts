@@ -241,3 +241,35 @@ test("a smaller step that fails undoes only itself", () => {
   }));
   assert.equal(purse.history().length, 2);
 });
+
+test("a bill owes nothing for the months it was paused, and still owes what was late before", () => {
+  const { purse, clock } = newPurse(), day = (d: string) => void (clock.now = Date.parse(`${d}T09:00:00Z`)), of = (id: number) => purse.bills().find((b) => b.id === id)!;
+  const gym = purse.addBill(key(), { name: "Gym", amount: 2901, nextDue: "2027-01-12", kind: "sub" }), phone = purse.addBill(key(), { name: "Phone", amount: 4500, nextDue: "2027-01-02", kind: "bill" });
+  purse.pauseBill(key(), gym, true);
+  day("2027-01-05");
+  purse.pauseBill(key(), phone, true);
+  day("2027-01-06");
+  purse.pauseBill(key(), phone, false);
+  assert.deepEqual([of(phone).nextDue, of(phone).late], ["2027-01-02", ["2027-01-02"]], "it was already late when it was paused");
+  purse.payBill(key(), phone);
+  day("2027-03-01");
+  assert.deepEqual([of(gym).nextDue, of(gym).late], ["2027-03-12", []], "a paused one shows the date that comes next");
+  purse.checkUp(key(), [], [gym]);
+  assert.deepEqual([of(gym).paused, of(gym).nextDue, of(gym).late], [false, "2027-03-12", []]);
+  purse.removeBill(key(), phone);
+  assert.equal(purse.plan().bills, 2901, "one payment before payday, not three");
+  purse.answerWorry(key(), gym, "pause");
+  day("2027-04-20");
+  purse.pauseBill(key(), gym, false);
+  assert.deepEqual([of(gym).nextDue, of(gym).late], ["2027-05-12", []], "a second pause keeps what the first one left out");
+});
+
+test("a payday at the end of the month keeps its own day", () => {
+  const { purse, clock } = newPurse({ payday: "2027-01-31" });
+  clock.now = Date.parse("2027-01-31T09:00:00Z");
+  assert.equal(purse.payQuestion()?.day, "2027-01-31");
+  assert.equal(purse.flow().from, "2026-12-31");
+  clock.now = Date.parse("2027-03-05T09:00:00Z");
+  assert.equal(purse.payQuestion()?.day, "2027-02-28");
+  assert.equal(purse.flow().from, "2027-01-31");
+});

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addDays } from "../shared/days.ts";
 import type { State } from "../web/src/api.ts";
-import { dayTotal, iconOf, parseBalance, planPaid, planWith, planWithPay, topCategories, typed } from "../web/src/words.ts";
+import { balanceUndo, dayTotal, iconOf, parseBalance, planPaid, planWith, planWithPay, topCategories, typed } from "../web/src/words.ts";
 import { demo, site, TODAY, type Browser } from "./browser.ts";
 
 const now = async (b: Browser) => (await b.get("/api/me")).body as unknown as State;
@@ -62,4 +62,13 @@ test("money out starts again at the last payday, also when an older month was bu
   const after = await now(b);
   assert.ok(after.entries.some((e) => e.name === "Old shoes"), "it is written down");
   assert.deepEqual([after.flow.out, after.flow.from], [flow.out, flow.from]);
+});
+
+test("Undo puts a corrected balance back, and never offers an amount from another currency", () => {
+  const dollars = { balance: 191200, currency: "USD" }, corrected = { balance: 50000, currency: "USD" }, yen = { balance: 1912, currency: "JPY" };
+  assert.equal(balanceUndo(null, dollars, corrected), 191200);
+  assert.equal(balanceUndo(191200, corrected, corrected), 191200, "nothing changed, so the way back stays");
+  assert.equal(balanceUndo(191200, corrected, dollars), null, "it has just been used");
+  assert.equal(balanceUndo(null, dollars, yen), null);
+  assert.equal(balanceUndo(191200, corrected, { balance: 500, currency: "JPY" }), null);
 });

@@ -91,3 +91,17 @@ test("every page opens the app, and an unknown address says so with a 404", asyn
   assert.match(lost.raw.headers.get("content-security-policy") ?? "", /default-src 'self'/);
   assert.equal((await b.get("/no-such-file.js")).raw.headers.get("content-type")?.startsWith("text/plain"), true);
 });
+
+test("a late yes to 'Did you pay your bill?' never pays the next month too", async (t) => {
+  const s = await site(t), b = await demo(s), paid = async () => (await b.get("/api/me")).body.entries!.filter((e) => e.name === "Claude Pro" && !e.deleted).length;
+  s.f.on("/gemini", reads([{ kind: "bill_paid", name: "Cloud Pro", amount: 20, match: "Claude Pro" }]));
+  const asked = (await b.note("I paid Cloud Pro 20")).body.messages!.at(-1)!, bill = (await b.get("/api/me")).body.bills!.find((x) => x.name === "Claude Pro")!;
+  s.clock.now += 1000;
+  const entry = (await b.do("bill.pay", { id: bill.id })).body.entries!.find((e) => e.name === "Claude Pro")!;
+  const late = (await b.do("confirm", { id: asked.id, yes: true })).body;
+  assert.equal(await paid(), 1);
+  assert.match(late.messages!.at(-1)!.text, /already written down/);
+  await b.do("remove", { id: entry.id });
+  await b.do("confirm", { id: asked.id, yes: true });
+  assert.equal(await paid(), 1, "a payment that was taken back doesn't stand in the way");
+});
