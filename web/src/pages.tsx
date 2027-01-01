@@ -202,7 +202,7 @@ export function Activity() {
   return (
     <>
       <div className="top"><h1>Activity</h1></div>
-      <div className="tools"><input type="search" aria-label="Search entries" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} /><div className="chips" role="group" aria-label="Filter">{FILTERS.map((f) => <button type="button" key={f} aria-pressed={f === filter} onClick={() => setFilter(f)}>{f}</button>)}</div></div>
+      <div className="tools"><div className="seek"><Icon name="search" /><input type="search" aria-label="Search entries" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} /></div><div className="chips" role="group" aria-label="Filter">{FILTERS.map((f) => <button type="button" key={f} aria-pressed={f === filter} onClick={() => setFilter(f)}>{f}</button>)}</div></div>
       {days.length ? <div className="slips">{days.map(([day, list]) => <Sec key={day} title={dayLabel(day, s.today)} figure={dayTotal(list, s.user.currency)} look="torn"><ul className="items">{list.map((e) => <Entry key={e.id} e={e} full />)}</ul></Sec>)}</div>
         : <Blank art={<Thing name="list" />} title="No entries match"><p>Try another word or show everything.</p><Btn look="pri" onClick={() => { setFilter("All"); setQuery(""); }}>Show all</Btn></Blank>}
       {s.more && <p className="mut">These are your newest {s.entries.length} entries. Download my data in Settings has them all.</p>}

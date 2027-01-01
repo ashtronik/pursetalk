@@ -101,10 +101,9 @@ export function WaitCard({ size = 116 }: { size?: number }) {
     <section className={cls("wait", over && "over")} aria-label="Waiting">
       {over ? <span className="tick"><Icon name="check" /></span> : <Ring size={size} left={whole ? Math.min(1, left / whole) : 0} time={clockText(left)} />}
       <div className="wt"><h2>{over ? "The wait is over" : "Sleeping on it"}</h2><p className="big num">{format(w.amount, s.user.currency)}</p><p>{w.name}</p>
-        {over ? <div className="row"><Btn look="pri" onClick={() => open({ kind: "done" })}>Decide now</Btn></div> : <>
-          {s.user.demo && <p className="mut">20 seconds, shortened for the demo. Normally {waitWords(minutes)}.</p>}
-          <div className="row"><Btn look="sec" onClick={() => open({ kind: "urgent" })}>It’s urgent</Btn><Btn look="txt" onClick={() => tap(() => act("answer", { id: w.id, action: "drop" }))}>Never mind</Btn></div></>}
+        {!over && s.user.demo && <p className="mut">20 seconds, shortened for the demo. Normally {waitWords(minutes)}.</p>}
       </div>
+      <div className="row">{over ? <Btn look="pri" onClick={() => open({ kind: "done" })}>Decide now</Btn> : <><Btn look="sec" onClick={() => open({ kind: "urgent" })}>It’s urgent</Btn><Btn look="sec" onClick={() => tap(() => act("answer", { id: w.id, action: "drop" }))}>Never mind</Btn></>}</div>
     </section>
   );
 }
@@ -117,8 +116,8 @@ export function PayCard() {
   const { act, open, tap, note } = useApp(), s = usePurse();
   if (!s.pay || s.pay.later) return null;
   return (
-    <section className="wait payq" aria-label="Payday"><span className="tick"><Icon name="inn" /></span><div className="wt"><h2>{payTitle(s.pay.day, s.today)}</h2><p>Is your pay in?</p>
-      <div className="row"><Btn look="pri" onClick={() => open({ kind: "pay" })}>Yes, it came in</Btn><Btn look="sec" onClick={() => tap(async () => { await act("pay.later"); note("Okay. I’ll ask again tomorrow."); })}>Not yet</Btn><LinkBtn look="txt" to="/settings">Change payday</LinkBtn></div></div></section>
+    <section className="wait payq" aria-label="Payday"><span className="tick"><Icon name="inn" /></span><div className="wt"><h2>{payTitle(s.pay.day, s.today)}</h2><p>Is your pay in?</p></div>
+      <div className="row"><Btn look="pri" onClick={() => open({ kind: "pay" })}>Yes, it came in</Btn><Btn look="sec" onClick={() => tap(async () => { await act("pay.later"); note("Okay. I’ll ask again tomorrow."); })}>Not yet</Btn><LinkBtn look="txt" to="/settings">Change payday</LinkBtn></div></section>
   );
 }
 
