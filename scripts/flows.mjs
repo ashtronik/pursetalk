@@ -36,7 +36,7 @@ async function run(name, port, viewport, hasTouch) {
   const popup = async (kind, tag = "") => {
     await page.locator(`.dlg.p-${kind}`).waitFor();
     seen.add(kind);
-    await page.waitForTimeout(250); // it slides in
+    await page.waitForTimeout(100); await dlg.evaluate((d) => Promise.all(d.getAnimations().map((a) => a.finished))); // it slides in from 14 px below; on a slow machine that takes longer than any fixed wait
     const box = await dlg.boundingBox(), inside = box.x >= -1 && box.y >= -1 && box.x + box.width <= viewport.width + 1 && box.y + box.height <= viewport.height + 1;
     assert.ok(inside, `${kind} is wholly on the screen`);
     assert.ok(await dlg.evaluate((d) => d.contains(document.activeElement)), `${kind} has the focus`);
