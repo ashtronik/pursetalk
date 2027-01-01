@@ -143,11 +143,11 @@ async function run(name, port, viewport, hasTouch) {
   });
   await step("savings", async () => {
     await open("Savings"); await says("$225.00"); await tap("New goal"); await popup("goal"); await fill("Saving for", "Bike"); await fill("Target", "100"); await page.keyboard.press("Enter"); await closed(); const bike = page.locator(".goal", { hasText: "Bike" });
-    await tap("Move money", bike); await popup("move"); await fill("Amount", "99999"); await tap("Put in savings", dlg); await page.waitForTimeout(300); assert.ok((await dlg.locator(".ferr").innerText()).length > 10, "too much is refused with a reason"); await fill("Amount", "25"); await tap("Put in savings", dlg); await closed(); await says("25% there"); await tap("Move money", bike); await fill("Amount", "25"); await tap("Take out", dlg); await closed(); await says("0% there");
+    await tap("Move money", bike); await popup("move"); await fill("Amount", "99999"); await tap("Put in savings", dlg); await dlg.locator(".ferr", { hasText: /.{11,}/ }).waitFor(); /* too much is refused with a reason; a slow machine needs longer than any fixed wait */ await fill("Amount", "25"); await tap("Put in savings", dlg); await closed(); await says("25% there"); await tap("Move money", bike); await fill("Amount", "25"); await tap("Take out", dlg); await closed(); await says("0% there");
     await tap("Edit Bike"); await tap("Delete", dlg); await closed(); assert.equal(await bike.count(), 0);
   });
   await step("activity", async () => {
-    await open("Activity"); await tap("Money in"); assert.equal(await page.locator(".slips .it").count(), 1); await tap("Receipts"); await says("Paint"); await tap("All"); await page.getByLabel("Search entries").fill("zzz"); await says("No entries match"); await tap("Show all"); await tap("Delete Salary"); await says("Salary deleted."); await tap("Put back"); await says("+$2,600.00");
+    await open("Activity"); await tap("Money in"); assert.equal(await page.locator(".slips .it").count(), 1); await tap("Receipts"); await says("Paint"); await tap("All"); await page.getByLabel("Search entries").fill("zzz"); await says("No entries match"); await tap("Show all"); await tap("Delete Salary"); await says("Salary deleted."); await tap("Put back"); await page.getByRole("button", { name: "Delete Salary", exact: true }).waitFor(); await says("+$2,600.00");
   });
   await step("the monthly report", async () => {
     await tap("Monthly report"); await says("Money in $2,600.00", dlg); await popup("report"); await dlg.getByLabel("Month").selectOption({ label: "November 2026" }).catch(() => undefined); await dlg.getByLabel("Month").selectOption({ label: "December 2026" }); await says("Money in $2,600.00", dlg);
