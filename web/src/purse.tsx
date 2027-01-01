@@ -9,7 +9,7 @@ import { NOT_SAID, parseBalance, typed } from "./words.ts";
 /** Everything the pages share: the person's purse, the open pop-up, messages, and how to change things. */
 
 export type Pop =
-  | { kind: "ask" | "afford" | "done" | "urgent" | "receipt" | "mic" | "pay" | "balance" | "delete" | "limit" }
+  | { kind: "ask" | "afford" | "done" | "urgent" | "receipt" | "mic" | "pay" | "balance" | "delete" | "limit" | "checkup" | "report" }
   | { kind: "entry" | "paid" | "move"; id: number }
   | { kind: "bill" | "goal" | "trip" | "draft"; id?: number };
 

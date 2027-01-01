@@ -9,7 +9,7 @@ const at = process.argv.indexOf("--shots"), shots = at > 0 ? process.argv[at + 1
 if (shots) mkdirSync(shots, { recursive: true });
 const safari = process.env.BROWSERS === "webkit"; // Safari's engine has no pretend microphone, so there only the refusal is tried
 const browser = safari ? await webkit.launch() : await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
-const POPS = ["ask", "afford", "done", "urgent", "receipt", "mic", "pay", "balance", "delete", "limit", "entry", "paid", "move", "bill", "goal", "trip", "draft"];
+const POPS = ["ask", "afford", "done", "urgent", "receipt", "mic", "pay", "balance", "delete", "limit", "entry", "paid", "move", "bill", "goal", "trip", "draft", "checkup", "report"];
 
 /** GitHub's machine has no graphics card: Linux prepares every kind of shadow in software the first time it is drawn, and the page stands still meanwhile, up to 6 s (measured Jan 1, 2027).
  *  That is the machine, not the app, so each page is drawn once before anything is timed. It ends when the page draws smoothly, and fails when it never does. */
@@ -123,6 +123,12 @@ async function run(name, port, viewport, hasTouch) {
     await tap("Edit Phone"); await popup("bill"); await fill("Amount", "50"); await tap("Save changes", dlg); await closed(); await says("$1,018.00"); await says("Went up from $45.00"); await tap("Pause in my plan"); await says("Paused in your plan"); await tap("Edit Gym"); await tap("Put back in my plan", dlg); await closed(); await says("$67.00");
     await tap("Add a bill"); await fill("Name", "Water"); await fill("Amount", "12"); await tap("Add bill", dlg); await closed(); await says("$1,030.00"); await tap("Edit Water"); await tap("Delete", dlg); await closed(); await says("$1,018.00");
   });
+  await step("the subscription check-up", async () => {
+    const pick = (name, what) => dlg.getByRole("group", { name: `${name}: keep or pause` }).getByRole("button", { name: what, exact: true }).click();
+    await tap("Check my subscriptions"); await popup("checkup"); await says("$804.00 a year", dlg); await says("That is $30.00 more a year.", dlg); await pick("Gym", "Pause"); await says("Pausing Gym frees $348.12 a year.", dlg); await says("Cancel with Gym before Jan 12, or it will still charge you.", dlg); await popup("checkup", "-pause");
+    const said = /goes from \S+ to (\$[\d.,]+\d)/.exec(await dlg.innerText())[1]; await tap("Pause Gym", dlg); await closed(); await says(said, toast); await says("Paused. Cancel before Jan 12");
+    await tap("Check my subscriptions"); await says("$455.88 a year", dlg); await pick("Gym", "Keep"); await tap("Put Gym back", dlg); await closed(); await says("$67.00");
+  });
   await step("savings", async () => {
     await open("Savings"); await says("$225.00"); await tap("New goal"); await popup("goal"); await fill("Saving for", "Bike"); await fill("Target", "100"); await page.keyboard.press("Enter"); await closed(); const bike = page.locator(".goal", { hasText: "Bike" });
     await tap("Move money", bike); await popup("move"); await fill("Amount", "99999"); await tap("Put in savings", dlg); await page.waitForTimeout(300); assert.ok((await dlg.locator(".ferr").innerText()).length > 10, "too much is refused with a reason"); await fill("Amount", "25"); await tap("Put in savings", dlg); await closed(); await says("25% there"); await tap("Move money", bike); await fill("Amount", "25"); await tap("Take out", dlg); await closed(); await says("0% there");
@@ -130,6 +136,16 @@ async function run(name, port, viewport, hasTouch) {
   });
   await step("activity", async () => {
     await open("Activity"); await tap("Money in"); assert.equal(await page.locator(".slips .it").count(), 1); await tap("Receipts"); await says("Paint"); await tap("All"); await page.getByLabel("Search entries").fill("zzz"); await says("No entries match"); await tap("Show all"); await tap("Delete Salary"); await says("Salary deleted."); await tap("Put back"); await says("+$2,600.00");
+  });
+  await step("the monthly report", async () => {
+    await tap("Monthly report"); await says("Money in $2,600.00", dlg); await popup("report"); await dlg.getByLabel("Month").selectOption({ label: "November 2026" }).catch(() => undefined); await dlg.getByLabel("Month").selectOption({ label: "December 2026" }); await says("Money in $2,600.00", dlg);
+    const out = /Money out\s+(\S+)/.exec(await dlg.innerText())[1]; await tap("Save report", dlg); await says("Saved.", dlg);
+    const link = dlg.getByRole("link", { name: "Open report" }), [tab] = await Promise.all([context.waitForEvent("page"), link.click()]); await tab.getByText("Every entry").waitFor(); await tab.close();
+    const paper = await context.newPage(), broken = []; paper.on("console", (m) => m.type() === "error" && broken.push(m.text()));
+    await paper.goto(site + (await link.getAttribute("href"))); const all = (await paper.locator("body").innerText()).replace(/\s+/g, " "); for (const text of ["December 2026", "Dana’s report", out, "Every entry", "Salary"]) assert.ok(all.includes(text), `the report says ${text}`);
+    assert.deepEqual(broken, [], "the browser refused a part of the report"); assert.ok(await paper.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the report fits the screen"); await paper.setViewportSize({ width: 320, height: 700 }); assert.ok(await paper.evaluate(() => document.querySelector("button").getBoundingClientRect().right <= document.querySelector("h2").getBoundingClientRect().right + 1), "the PDF button stays inside the page at 320 px"); await paper.setViewportSize(viewport); assert.equal(await paper.evaluate(() => getComputedStyle(document.querySelector("main")).backgroundColor), "rgb(255, 255, 255)");
+    await paper.evaluate(() => { window.print = () => { document.title = "printing"; }; }); await paper.getByRole("button", { name: "Save as PDF" }).click(); assert.equal(await paper.title(), "printing");
+    if (shots) await paper.screenshot({ path: `${shots}/${name}-page-report.png`, fullPage: true }); await paper.close(); await tap("Close", dlg); await closed();
   });
   await step("settings", async () => {
     await page.getByRole("link", { name: "Settings", exact: true }).filter({ visible: true }).first().click(); await says("In your account"); const was = await page.locator(".balrow b").innerText();

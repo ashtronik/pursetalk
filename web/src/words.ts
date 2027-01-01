@@ -2,6 +2,7 @@ import { addDays, daysBetween, shortDay } from "../../shared/days.ts";
 import { decimals, format, parse } from "../../shared/money.ts";
 import { makePlan, type Plan } from "../../server/engine/plan.ts";
 import type { Entry, Money } from "../../server/engine/types.ts";
+import { checkup } from "../../server/extras/checkup.ts";
 import type { BillRow, EntryRow, State } from "./api.ts";
 import type { IconName } from "./art.tsx";
 
@@ -44,15 +45,25 @@ export const spentLine = (p: Plan, currency: string): string =>
   p.short ? (p.askPayday ? "Waiting for your pay." : shortLine(p, currency)) : p.over ? `You are ${format(p.over, currency)} over today. The plan spreads it out tomorrow.` : `${format(p.spentToday, currency)} of ${format(p.daily, currency)} spent`;
 
 /** What the plan would be after a change, before anything is sent. */
-export function planWith(s: State, change: { entry?: Partial<Entry> & Pick<Entry, "amount" | "bucket" | "day">; balance?: number }): Plan {
+export function planWith(s: State, change: { entry?: Partial<Entry> & Pick<Entry, "amount" | "bucket" | "day">; balance?: number; paused?: ReadonlySet<number> }): Plan {
   const last = Math.max(0, ...s.entries.map((e) => e.id)), money: Money = {
     today: s.today, payday: s.user.payday, balance: { amount: s.plan.balance, day: s.balanceDay, afterEntry: last }, entries: s.entries.filter((e) => !e.deleted),
     // A bill's earlier dates are all paid, so counting can start at the next one.
-    bills: s.bills.map((b) => ({ ...b, firstDue: b.nextDue })), goals: s.goals, trips: s.trips,
+    bills: s.bills.map((b) => ({ ...b, firstDue: b.nextDue, paused: change.paused && b.kind === "sub" ? change.paused.has(b.id) : b.paused })), goals: s.goals, trips: s.trips,
   };
   if (change.balance !== undefined) money.balance = { amount: change.balance, day: s.today, afterEntry: last };
   if (change.entry) money.entries.push({ id: last + 1, name: "", category: "Other", cash: false, pay: false, billId: null, billDue: null, tripId: null, ...change.entry });
   return makePlan(money);
+}
+/** Before a subscription's next payment: a pause here doesn't stop the company. */
+export const cancelBy = (b: { name: string; nextDue: string }, today: string): string =>
+  b.nextDue > today ? `Cancel with ${b.name} before ${shortDay(b.nextDue)}, or it will still charge you.` : `Cancel with ${b.name} now: it ${b.nextDue === today ? "is due today" : `was due ${wasDue(b.nextDue, today)}`}.`;
+/** What the choices in a check-up would do. `paused` holds every subscription on Pause. */
+export function checkupLines(s: State, paused: ReadonlySet<number>): { result: string; cancel: string[]; button: string } {
+  const { currency } = s.user, { rows } = checkup(s.bills), off = rows.filter((b) => paused.has(b.id) && !b.paused), on = rows.filter((b) => !paused.has(b.id) && b.paused), year = (l: typeof rows) => format(l.reduce((n, b) => n + b.year, 0), currency), name = (l: typeof rows) => (l.length === 1 ? l[0]!.name : `${l.length} subscriptions`);
+  if (!off.length && !on.length) return { result: "", cancel: [], button: "Keep it this way" };
+  const said = [off.length && `Pausing ${name(off)} frees ${year(off)} a year.`, on.length && `${name(on)} ${on.length === 1 ? "costs" : "cost"} ${year(on)} a year.`, dailyChange(s.plan, planWith(s, { paused }), currency)].filter(Boolean).join(" ");
+  return { result: said, cancel: off.map((b) => cancelBy(b, s.today)), button: off.length && on.length ? "Save my choices" : off.length ? `Pause ${name(off)}` : `Put ${name(on)} back` };
 }
 export const planPaid = (s: State, b: BillRow, amount: number, day: string): Plan => planWith(s, { entry: { amount, day, bucket: "bill", billId: b.id, billDue: b.nextDue } });
 export const planWithPay = (s: State, amount: number, day: string): Plan => planWith(s, { entry: { amount, day, bucket: "income", pay: true } });

@@ -4,7 +4,7 @@ import { backup, DatabaseSync } from "node:sqlite";
 import { together, type Db } from "./open.ts";
 
 const KEEP = 3;
-const OWNED = ["sessions", "messages", "files", "jobs", "done", "requests", "versions", "entries", "moves", "balances", "bills", "goals", "trips"];
+const OWNED = ["sessions", "messages", "files", "reports", "jobs", "done", "requests", "versions", "entries", "moves", "balances", "bills", "goals", "trips"];
 
 /** Copies of the database, and the only way to delete a person, because a copy must never outlive them. */
 export class Backups {

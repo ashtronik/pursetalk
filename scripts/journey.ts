@@ -74,6 +74,17 @@ await step("A sample receipt", async () => {
   must(f.ok && f.headers.get("content-type") === "image/jpeg", `the picture answered ${f.status}`);
   return `${r.amount / 100} to ${r.to}, saved and opened again (${(await f.arrayBuffer()).byteLength} bytes)`;
 });
+await step("The monthly report", async () => {
+  const month = today.slice(0, 7), open = async () => { const r = await go("GET", `/api/report/${month}/file`), page = await r.text(); must(r.ok, `the report answered ${r.status}`); return page; };
+  await tap("report", { month });
+  await new Promise((r) => setTimeout(r, 4000));
+  must(!(await open()).includes("Journey tea"), "the report holds something that was never written down");
+  await tap("add", { items: [{ name: "Journey tea", amount: 150 }] });
+  await tap("report", { month });
+  await new Promise((r) => setTimeout(r, 4000));
+  must((await open()).includes("Journey tea"), "the new report is not the one that opens");
+  return "saved, opened, changed, saved and opened again";
+});
 await step("Delete everything", async () => {
   const r = await get<{ memory: boolean }>("POST", "/api/forget", { confirm: "DELETE" });
   must(r.memory, "Pinecone still has something");

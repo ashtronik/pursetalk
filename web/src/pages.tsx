@@ -39,7 +39,7 @@ export const Privacy = () => (
   <div className="narrow prose"><h1>Privacy and terms</h1>
     <h2>What PurseTalk does</h2><p>It plans, records and advises. It never holds or moves your money, and it can’t stop a bank payment.</p>
     <h2>What is kept</h2><p>Your entries, bills, goals and the reasons you give. Recordings are turned into text and not kept.</p>
-    <h2>Who helps</h2><p>Fly.io runs the app. Deepgram turns speech into text and back. Google Gemini or OpenRouter reads your notes. Pinecone finds similar past requests. Box stores locked receipts. WorkOS handles sign-in.</p>
+    <h2>Who helps</h2><p>Fly.io runs the app. Deepgram turns speech into text and back. Google Gemini or OpenRouter reads your notes. Pinecone finds similar past requests. Box stores locked receipts and reports. WorkOS handles sign-in.</p>
     <h2>Taking it back</h2><p>Download or delete everything in Settings. Demo purses are deleted after 24 hours.</p>
     <h2>Terms</h2><p>For people aged 18 and over. PurseTalk is a planning tool. It does not give investment advice.</p>
     <BackBtn /></div>
@@ -156,7 +156,7 @@ export function Bills() {
   // A payment made on this page keeps its row in place, with a way back, until the page is left.
   const [before] = useState(() => new Set(s.entries.map((e) => e.id))), paid = new Map(s.entries.filter((e) => e.billId !== null && !e.deleted && !before.has(e.id)).map((e) => [e.billId!, e]));
   const list = [...s.bills].sort((a, b) => (paid.get(a.id)?.billDue ?? a.nextDue).localeCompare(paid.get(b.id)?.billDue ?? b.nextDue));
-  const state = (b: BillRow) => b.paused ? "Paused in your plan" : paid.has(b.id) ? `Paid. Next due ${shortDay(b.nextDue)}` : b.late.length ? <em className="late">Was due {wasDue(b.nextDue, today).replace(/^on /, "")}</em> : b.nextDue >= p.payday ? `Next due ${shortDay(b.nextDue)}` : `Due ${comesOn(b.nextDue, today)}${p.short ? "" : ", covered"}`;
+  const state = (b: BillRow) => b.paused ? (b.kind === "sub" && b.nextDue > today ? `Paused. Cancel before ${shortDay(b.nextDue)}` : "Paused in your plan") : paid.has(b.id) ? `Paid. Next due ${shortDay(b.nextDue)}` : b.late.length ? <em className="late">Was due {wasDue(b.nextDue, today).replace(/^on /, "")}</em> : b.nextDue >= p.payday ? `Next due ${shortDay(b.nextDue)}` : `Due ${comesOn(b.nextDue, today)}${p.short ? "" : ", covered"}`;
   const row = (b: BillRow) => { const done = paid.get(b.id), amount = m(done?.amount ?? b.amount); return (
     <li key={b.id} className={cls("it billrow", b.worried && !b.paused && "ask1", b.paused && "undone", done && "paidrow", isLong(amount) && "lg")}>
       {done ? <span className="ii"><Icon name="check" /></span> : <Leaf day={b.nextDue} look={cls("ii", (b.late.length > 0 || b.worried) && "am")} />}
@@ -173,7 +173,7 @@ export function Bills() {
       {worry && <section className="worry"><Buddy mood="worried" /><div><h2>Is {worry.name} still worth it?</h2><p>You said you were worried about this one. It is {m(worry.amount)}, due {shortDay(worry.nextDue)}.</p></div><div className="row"><Btn look="sec" onClick={answer("keep", "Kept.")}>Keep it</Btn><Btn look="sec" onClick={answer("pause", "Paused in your plan.")}>Pause in my plan</Btn><Btn look="sec" onClick={answer("aside", "Money stays set aside for it.")}>Set money aside</Btn></div></section>}
       <Road today={today} payday={p.payday} bills={s.bills.filter((b) => !b.paused && b.nextDue < p.payday)} />
       <div className="cols even"><div><Sec title="Bills" figure={monthly(bills)}>{bills.length ? <ul className="items">{bills.map(row)}</ul> : <p className="mut">No bills yet.</p>}</Sec></div>
-        <div><Sec title="Subscriptions" figure={monthly(subs)}>{subs.length ? <ul className="items">{subs.map(row)}</ul> : <p className="mut">No subscriptions yet.</p>}<p className="mut">Pausing changes your plan only. Cancel with the company itself.</p></Sec></div></div>
+        <div><Sec title="Subscriptions" figure={monthly(subs)}>{subs.length ? <><ul className="items">{subs.map(row)}</ul><Btn look="sec" onClick={() => open({ kind: "checkup" })}>Check my subscriptions</Btn></> : <p className="mut">No subscriptions yet.</p>}<p className="mut">Pausing changes your plan only. Cancel with the company itself.</p></Sec></div></div>
     </>
   );
 }
@@ -195,13 +195,13 @@ export function Savings() {
 
 const FILTERS = ["All", "Spending", "Money in", "Cash", "Receipts"] as const;
 export function Activity() {
-  const { gone } = useApp(), s = usePurse(), [filter, setFilter] = useState<(typeof FILTERS)[number]>("All"), [query, setQuery] = useState(""), q = query.trim().toLowerCase();
+  const { gone, open } = useApp(), s = usePurse(), [filter, setFilter] = useState<(typeof FILTERS)[number]>("All"), [query, setQuery] = useState(""), q = query.trim().toLowerCase();
   const shown = s.entries.filter((e) => (!e.deleted || gone.has(e.id)) && (filter === "All" || (filter === "Spending" && e.bucket !== "income") || (filter === "Money in" && e.bucket === "income") || (filter === "Cash" && e.cash) || (filter === "Receipts" && e.receipt)) && `${e.name} ${e.category}`.toLowerCase().includes(q));
   const days = [...Map.groupBy(shown, (e) => e.day)];
   if (!s.entries.some((e) => !e.deleted || gone.has(e.id))) return <Blank art={<Thing name="list" />} title="Nothing written down yet"><p>Everything you say will be listed here.</p><LinkBtn look="pri" to="/talk">Go to Talk</LinkBtn></Blank>;
   return (
     <>
-      <div className="top"><h1>Activity</h1></div>
+      <div className="top"><h1>Activity</h1>{s.entries.some((e) => !e.deleted) && <Btn look="sec" icon="down" onClick={() => open({ kind: "report" })}>Monthly report</Btn>}</div>
       <div className="tools"><div className="seek"><Icon name="search" /><input type="search" aria-label="Search entries" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} /></div><div className="chips" role="group" aria-label="Filter">{FILTERS.map((f) => <button type="button" key={f} aria-pressed={f === filter} onClick={() => setFilter(f)}>{f}</button>)}</div></div>
       {days.length ? <div className="slips">{days.map(([day, list]) => <Sec key={day} title={dayLabel(day, s.today)} figure={dayTotal(list, s.user.currency)} look="torn"><ul className="items">{list.map((e) => <Entry key={e.id} e={e} full />)}</ul></Sec>)}</div>
         : <Blank art={<Thing name="list" />} title="No entries match"><p>Try another word or show everything.</p><Btn look="pri" onClick={() => { setFilter("All"); setQuery(""); }}>Show all</Btn></Blank>}
@@ -231,7 +231,7 @@ export function Settings() {
           <div className="grid2"><Pick label="How long to wait" options={waits} value={String(u.waitMinutes)} onChange={(v) => void save({ waitMinutes: Number(v) })} /><Field label="Next payday" type="date" min={addDays(s.today, 1)} max={addDays(s.today, 366)} value={payday} onChange={(e) => pickPayday(e.target.value)} onBlur={leavePayday} /><Pick label="Currency" options={CURRENCIES} value={u.currency} onChange={(currency) => void save({ currency })} /></div>
           <p className="mut">Changing the wait never shortens one that is already running.{u.demo && " In this demo every wait is 20 seconds."}</p>
         </Sec>
-        <Sec title="Your data" art={thing("lock")}><p>Receipts are locked with a key that belongs only to you. Deleting your data destroys that key.</p><div className="row"><a className="btn sec" href="/api/download" download><Icon name="down" /><span>Download my data</span></a><Btn look="dan" onClick={() => open({ kind: "delete" })}>Delete my data</Btn></div></Sec>
+        <Sec title="Your data" art={thing("lock")}><p>Receipts and reports are locked with a key that belongs only to you. Deleting your data destroys that key.</p><div className="row"><a className="btn sec" href="/api/download" download><Icon name="down" /><span>Download my data</span></a><Btn look="dan" onClick={() => open({ kind: "delete" })}>Delete my data</Btn></div></Sec>
       </div><div>
         <Sec title="Voice" art={thing("mic")}><Switch label="Read answers aloud" on={u.voice} onChange={(voice) => void save({ voice })} /><Btn look="sec" onClick={() => open({ kind: "mic" })}>Microphone help</Btn></Sec>
         <Sec title="Account" art={<Buddy />}>{u.demo ? <><p>You are trying PurseTalk with made-up money.</p><div className="row"><SignIn look="pri">Sign in to keep your own</SignIn><Btn look="sec" onClick={() => tap(leave)}>Leave the demo</Btn></div></> : <><p>You are signed in as <b>{u.email}</b>.</p><div className="row"><Btn look="sec" onClick={() => tap(leave)}>Sign out</Btn></div></>}</Sec>

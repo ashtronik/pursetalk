@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, hkdfSync, randomBytes } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
 import { addDays, daysBetween, isDay, isZone, localDay, monthLater } from "../../shared/days.ts";
 import { decimals, format, isCurrency, LARGEST_MAJOR, relabel } from "../../shared/money.ts";
@@ -6,6 +6,7 @@ import { billState, free, makeFlow, makePlan, type Flow, type Plan } from "../en
 import type { Unclear } from "../ai/note.ts";
 import { decide, isWait, next, type Decision } from "../engine/request.ts";
 import { lock, unlock } from "../connectors/lock.ts";
+import { isMonth, makeReport, type Report, type Saved } from "../extras/report.ts";
 import type { Action, Bill, Bucket, Entry, Goal, Money, RequestStatus, Trip } from "../engine/types.ts";
 import { together, type Db } from "./open.ts";
 
@@ -249,9 +250,12 @@ export class Purse {
 
   /** Money kept by waiting in the current month. */
   kept(): { total: number; list: RequestRow[] } {
-    const zone = this.user().zone, month = this.today().slice(0, 7);
-    const list = this.pastRequests().filter((r) => r.status === "kept" && localDay(r.decidedAt!, zone).startsWith(month));
+    const list = this.keptIn(this.today().slice(0, 7));
     return { total: list.reduce((n, r) => n + r.amount, 0), list };
+  }
+  private keptIn(month: string): RequestRow[] {
+    const { zone } = this.user();
+    return this.pastRequests().filter((r) => r.status === "kept" && localDay(r.decidedAt!, zone).startsWith(month));
   }
 
   /** The person's whole record, for "Download my data". */
@@ -420,6 +424,17 @@ export class Purse {
     this.once(key, ["answerWorry", id, answer], () => this.touch("bills", id, answer === "pause" ? "worried = 0, paused = 1" : "worried = 0"));
   }
 
+  /** The answers of one subscription check-up, all together or not at all. */
+  checkUp(key: string, pause: number[], keep: number[]): void {
+    this.once(key, ["checkUp", pause, keep], () => {
+      if (new Set([...pause, ...keep]).size !== pause.length + keep.length) throw bad("Choose Keep or Pause once for each.");
+      for (const [ids, paused] of [[pause, 1], [keep, 0]] as const) for (const id of ids) {
+        if (this.bill(id).kind !== "sub") throw new Refused("not-found");
+        this.touch("bills", id, "worried = 0, paused = ?", paused);
+      }
+    });
+  }
+
   removeBill = (key: string, id: number): void => this.hide(key, "bills", id);
   restoreBill = (key: string, id: number): void => this.show(key, "bills", id);
 
@@ -512,6 +527,51 @@ export class Purse {
     const locked = (f["locked"] as Uint8Array | null) ?? (await fetch(f["box_id"] as string));
     return { type: f["type"] as string, bytes: unlock(key, f["name"] as string, locked) };
   }
+
+  // Monthly reports
+
+  /** Every month with something written down, newest first. */
+  months(): string[] {
+    return [...new Set(this.history().filter((e) => !e.deleted).map((e) => e.day.slice(0, 7)))].sort().reverse();
+  }
+
+  /** One month in numbers, and whether the saved file still says the same. */
+  report(month: unknown): { report: Report; saved: boolean } {
+    if (!isMonth(month) || !this.months().includes(month)) throw new Refused("not-found", "Nothing is written down for that month.");
+    const report = makeReport(month, this.history().filter((e) => !e.deleted), this.keptIn(month).map(({ name, amount }) => ({ name, amount }))), row = this.row("SELECT print FROM reports WHERE user_id = :me AND month = ?", month);
+    return { report, saved: row !== undefined && this.printOf(report).equals(row["print"] as Uint8Array) };
+  }
+
+  /** Locks a month's report with a key of its own. It replaces the one before, whose key is gone with it. `name` is null when nothing changed. */
+  saveReport(key: string, month: unknown): { name: string | null } {
+    return this.once(key, ["saveReport", month], () => {
+      const { report, saved } = this.report(month), { name: whose, currency } = this.user(), file: Saved = { report, who: { name: whose, currency, today: this.today() } };
+      if (saved) return { name: null };
+      const name = `${randomBytes(16).toString("hex")}.locked`, salt = randomBytes(32);
+      this.run("DELETE FROM reports WHERE user_id = :me AND month = ?", report.month);
+      this.run("INSERT INTO reports (user_id, created_at, month, name, salt, print, locked) VALUES (:me, ?, ?, ?, ?, ?, ?)", this.clock(), report.month, name, salt, this.printOf(report), lock(this.reportKey(salt), name, Buffer.from(JSON.stringify(file))));
+      return { name };
+    });
+  }
+
+  /** A locked report that Box doesn't have yet. One that was replaced in the meantime is no longer here. */
+  waitingReport(name: string): { locked: Uint8Array } | undefined {
+    return this.row("SELECT locked FROM reports WHERE user_id = :me AND name = ? AND locked IS NOT NULL", name) as { locked: Uint8Array } | undefined;
+  }
+
+  reportMoved(name: string, boxId: string): void {
+    this.run("UPDATE reports SET box_id = ?, locked = NULL WHERE user_id = :me AND name = ?", boxId, name);
+  }
+
+  /** The opened report. `fetch` gets it from Box. */
+  async reportFile(month: string, fetch: (boxId: string) => Promise<Uint8Array>): Promise<Saved> {
+    const r = this.found(this.row("SELECT * FROM reports WHERE user_id = :me AND month = ?", month)), key = this.reportKey(r["salt"] as Uint8Array);
+    return JSON.parse(unlock(key, r["name"] as string, (r["locked"] as Uint8Array | null) ?? (await fetch(r["box_id"] as string))).toString()) as Saved;
+  }
+
+  /** Needs the person's key and the report's own, so deleting either shuts the file. */
+  private reportKey = (salt: Uint8Array) => new Uint8Array(hkdfSync("sha256", this.fileKey(), salt, "pursetalk report", 32));
+  private printOf = (r: Report) => { const { name, currency } = this.user(); return createHash("sha256").update(JSON.stringify([r, name, currency])).digest(); };
 
   // Settings
 

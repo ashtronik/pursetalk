@@ -1,4 +1,5 @@
 import type { Receipt } from "../../server/ai/receipt.ts";
+import type { Report } from "../../server/extras/report.ts";
 import type { Setup } from "../../server/people.ts";
 import type { State } from "../../server/routes/state.ts";
 
@@ -69,9 +70,12 @@ export const api = {
   voice: (sound: Blob) => call<State>(`/api/voice?key=${newKey()}`, { method: "POST", headers: { "content-type": sound.type }, body: sound }),
   sample: (n: number) => send<ReadReceipt>("/api/receipt", { sample: n }),
   picture: (file: File) => call<ReadReceipt>("/api/receipt", { method: "POST", headers: { "content-type": file.type || "application/octet-stream" }, body: file }),
+  /** One month in numbers; without a month, the one worth reading now. */
+  report: (month = "") => call<MonthReport>(`/api/report${month && `/${month}`}`),
   leave: () => send<{ url: string }>("/api/leave", {}),
   forget: () => send<{ memory: boolean; signIn: boolean }>("/api/forget", { confirm: "DELETE" }),
 };
+export type MonthReport = { months: string[]; month: null } | { months: string[]; month: string; report: Report; saved: boolean };
 export type ReadReceipt = Receipt & { file: string };
 
 /** Notes and forms written while offline. They wait on this device and go out, in order, once there is a connection. */
