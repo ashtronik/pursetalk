@@ -80,7 +80,7 @@ export const Meter = ({ of, spent }: { of: number; spent: number }) => <div clas
 
 export function useMood() {
   const { cheer } = useApp(), s = usePurse(), now = useNow(s.waiting?.endsAt ?? null), p = s.plan;
-  return cheer ? "happy" : (p.short && !p.askPayday) || p.over ? "worried" : s.waiting && now < s.waiting.endsAt! ? "sleep" : "awake";
+  return (p.short && !p.askPayday) || p.over ? "worried" : cheer ? "happy" : s.waiting && now < s.waiting.endsAt! ? "sleep" : "awake";
 }
 
 export function Today() {

@@ -92,6 +92,7 @@ async function run(name, port, viewport, hasTouch) {
   await step("a receipt", async () => { await tap("Add a transfer receipt"); await popup("receipt"); await tap("Corner Hardware", dlg); await says("Is this right?", dlg); await popup("receipt", "-read"); await fill("What was it for?", "Paint"); await tap("Save it", dlg); await closed(); await says("Receipt saved", toast);
     const lies = await page.evaluate(() => { const [a, b] = [".toast span", ".comp"].map((q) => document.querySelector(q).getBoundingClientRect()); return a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right; });
     assert.equal(lies, false, "the short message lies over the input bar"); await says("Paint");
+    await says("over today"); assert.equal(await page.locator(".today .buddy.happy").count(), 0, "the purse smiles while the day is overspent");
     await page.getByRole("button", { name: /^Edit Paint/ }).last().click(); await popup("entry", "-receipt");
     const link = await page.getByRole("link", { name: "Open the receipt" }).getAttribute("href"), file = await page.evaluate(async (u) => { const r = await fetch(u); return [r.status, r.headers.get("content-type"), (await r.arrayBuffer()).byteLength]; }, link);
     assert.equal(file[0], 200); assert.match(file[1], /^image\//); assert.ok(file[2] > 1000, "the stored receipt opens"); await page.keyboard.press("Escape"); await closed(); });
