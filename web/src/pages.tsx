@@ -120,7 +120,7 @@ function billLine(b: BillRow | undefined, askPay: boolean, short: boolean, payda
 export function Plan() {
   const { open } = useApp(), s = usePurse(), { plan: p, flow, today } = s, { currency } = s.user, m = (n: number) => format(n, currency), total = p.bills + p.savings + p.plans + Math.max(0, p.safe) || 1, short = p.short > 0;
   const rows = [["Bills", p.bills], ["Savings", p.savings], ["Trips", p.plans]] as const, cats = topCategories(flow.categories), trips = s.trips.filter((t) => !t.closed || t.spent > 0);
-  const share = (n: number) => { const part = (Math.max(0, n) / total) * 100; return <div className="shr"><span className="share" aria-hidden="true"><i style={{ width: `${part}%` }} /></span><small>{Math.round(part)}%</small></div>; };
+  const share = (n: number) => { const part = (Math.max(0, n) / total) * 100; return <div className="shr"><span className="share" aria-hidden="true">{part > 0 && <i style={{ width: `${part}%` }} />}</span><small>{Math.round(part)}%</small></div>; };
   const envelope = (n: number, look: string, inner: React.ReactNode) => { const h = 14 + Math.round(Math.sqrt(Math.max(0, n) / total) * 44); return <div className={`env ${look}`}><i className="note n1" style={{ height: h }} /><i className="note n2" style={{ height: Math.round(h * 0.7) }} /><div className="front2">{inner}</div></div>; };
   const spent = <><div className="seg3" aria-hidden="true">{cats.map(([c, n]) => <i key={c} style={{ flex: n }} />)}</div><ul className="leg">{cats.map(([c, n]) => <li key={c}><i /><span>{c}</span><b className="num">{m(n)}</b></li>)}</ul></>;
   const long = isLong(m(flow.received)) || isLong(m(flow.out));
@@ -202,7 +202,7 @@ export function Activity() {
   return (
     <>
       <div className="top"><h1>Activity</h1></div>
-      <div className="tools"><input type="search" aria-label="Search entries" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} /><div className="chips" role="group" aria-label="Filter">{FILTERS.map((f) => <button type="button" key={f} aria-pressed={f === filter} onClick={() => setFilter(f)}>{f}</button>)}</div></div>
+      <div className="tools"><div className="seek"><Icon name="search" /><input type="search" aria-label="Search entries" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} /></div><div className="chips" role="group" aria-label="Filter">{FILTERS.map((f) => <button type="button" key={f} aria-pressed={f === filter} onClick={() => setFilter(f)}>{f}</button>)}</div></div>
       {days.length ? <div className="slips">{days.map(([day, list]) => <Sec key={day} title={dayLabel(day, s.today)} figure={dayTotal(list, s.user.currency)} look="torn"><ul className="items">{list.map((e) => <Entry key={e.id} e={e} full />)}</ul></Sec>)}</div>
         : <Blank art={<Thing name="list" />} title="No entries match"><p>Try another word or show everything.</p><Btn look="pri" onClick={() => { setFilter("All"); setQuery(""); }}>Show all</Btn></Blank>}
       {s.more && <p className="mut">These are your newest {s.entries.length} entries. Download my data in Settings has them all.</p>}

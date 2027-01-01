@@ -177,7 +177,11 @@ const newPage = async (w, h) => {
     for (let i = 0; waiting.size && i < 80; i++) await page.waitForTimeout(50);
     for (let i = 0, n = -1; i < 12; i++) { const m = await page.evaluate(() => document.body.innerText.length).catch(() => -2); if (m === n) break; n = m; await page.waitForTimeout(120); }
   };
-  const go = async (p) => { const r = await page.goto(new URL(p, base).href, { waitUntil: "load", timeout: 30000 }); await settle(); return r?.status() ?? 200; };
+  const go = async (p) => { const r = await page.goto(new URL(p, base).href, { waitUntil: "load", timeout: 30000 }); await settle();
+    // A page that says it is still loading (aria-busy) is not the page yet: listing its buttons then would skip the real ones.
+    const busy = () => page.evaluate(() => !document.body.innerText.trim() || !!document.querySelector("[aria-busy=true]")).catch(() => true);
+    if (await busy()) { let n = 0; while (n++ < 100 && await busy()) await page.waitForTimeout(100); if (n > 100) fault(`${w}x${h}`, p, "still loading after 10 seconds"); await settle(); }
+    return r?.status() ?? 200; };
   return { ctx, page, seen, settle, go };
 };
 const addPages = (list) => { for (const t of list) if (t.href && new URL(t.href).origin === base.origin && !t.download) { const u = new URL(t.href), q = u.pathname + u.search; if (pages.includes(q)) continue; if (pages.length < MAX) { pages.push(q); addJobs(q); } else unvisited.add(q); } };

@@ -11,6 +11,19 @@ const safari = process.env.BROWSERS === "webkit"; // Safari's engine has no pret
 const browser = safari ? await webkit.launch() : await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
 const POPS = ["ask", "afford", "done", "urgent", "receipt", "mic", "pay", "balance", "delete", "limit", "entry", "paid", "move", "bill", "goal", "trip", "draft"];
 
+/** GitHub's machine has no graphics card: Linux prepares every kind of shadow in software the first time it is drawn, and the page stands still meanwhile, up to 6 s (measured Jan 1, 2027).
+ *  That is the machine, not the app, so each page is drawn once before anything is timed. It ends when the page draws smoothly, and fails when it never does. */
+async function firstDraw(name, site, viewport, hasTouch) {
+  const context = await browser.newContext({ viewport, hasTouch, isMobile: hasTouch }), page = await context.newPage(), start = Date.now();
+  page.setDefaultTimeout(30_000);
+  for (const path of ["/", "/home", "/talk", "/plan"]) {
+    await page.goto(site + path); await page.locator("h1").first().waitFor({ state: "attached" });
+    await page.evaluate(() => new Promise((go, no) => { let last = performance.now(), smooth = 0; const end = last + 25_000, tick = () => { const t = performance.now(); smooth = t - last < 200 ? smooth + 1 : 0; last = t; if (smooth >= 10) go(); else if (t > end) no(new Error("the page never drew smoothly")); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); }));
+  }
+  console.log(`${name}: drawing the pages for the first time took ${Date.now() - start} ms`);
+  await context.close();
+}
+
 async function run(name, port, viewport, hasTouch) {
   const site = `http://localhost:${port}`, server = spawn(process.execPath, ["scripts/practice.ts"], { env: { ...process.env, PORT: String(port), DAY: "2026-12-29" }, stdio: ["ignore", "pipe", "inherit"] });
   await new Promise((go, no) => { server.stdout.once("data", go); server.once("exit", () => no(new Error("The practice app stopped."))); });
@@ -23,7 +36,7 @@ async function run(name, port, viewport, hasTouch) {
   const popup = async (kind, tag = "") => {
     await page.locator(`.dlg.p-${kind}`).waitFor();
     seen.add(kind);
-    await page.waitForTimeout(250); // it slides in
+    await page.waitForTimeout(100); await dlg.evaluate((d) => Promise.all(d.getAnimations().map((a) => a.finished))); // it slides in from 14 px below; on a slow machine that takes longer than any fixed wait
     const box = await dlg.boundingBox(), inside = box.x >= -1 && box.y >= -1 && box.x + box.width <= viewport.width + 1 && box.y + box.height <= viewport.height + 1;
     assert.ok(inside, `${kind} is wholly on the screen`);
     assert.ok(await dlg.evaluate((d) => d.contains(document.activeElement)), `${kind} has the focus`);
@@ -34,10 +47,11 @@ async function run(name, port, viewport, hasTouch) {
   /** The conversation scrolls inside the page on a laptop, so its box to type in is always in view. */
   const inView = async () => { const box = await page.locator(".comp").boundingBox(); assert.ok(box && box.y > viewport.height / 2 && box.y + box.height <= viewport.height, `the box to type in is in view, not at ${box?.y}`); };
   const open = async (label) => { await (hasTouch ? page.locator(".tabs.btm") : page.locator(".side")).getByRole("link", { name: label, exact: true }).click(); await page.locator(`h1`).waitFor({ state: "attached" }); };
-  const step = async (what, work) => { try { await work(); } catch (e) { faults.push(`${name}: ${what}: ${e.message.split("\n").slice(0, 4).join(" ").slice(0, 700)}`); await page.screenshot({ path: `${shots || "."}/fault-${name}-${faults.length}.png` }).catch(() => undefined); await page.keyboard.press("Escape"); await page.waitForTimeout(300); await page.keyboard.press("Escape"); } };
+  const step = async (what, work) => { try { await work(); } catch (e) { faults.push(`${name}: ${what}: ${e.message.slice(0, 4000)}`); await page.screenshot({ path: `${shots || "."}/fault-${name}-${faults.length}.png` }).catch(() => undefined); await page.keyboard.press("Escape"); await page.waitForTimeout(300); await page.keyboard.press("Escape"); } };
 
+  if (safari) await step("drawing the pages once", () => firstDraw(name, site, viewport, hasTouch));
   await step("trying it from the front page", async () => {
-    await page.goto(site); await link("Try it"); await says("Step 1 of 2");
+    await page.goto(site); const ready = Date.now(); await link("Try it"); if (safari) console.log(`${name}: the first click took ${Date.now() - ready} ms`); await says("Step 1 of 2");
     await page.getByLabel("In your account now").fill("abc"); await tap("Next"); await says("Add what is in your account now");
     await page.getByLabel("In your account now").fill("1912"); await page.getByLabel("Next payday").fill("2020-01-01"); await tap("Next"); await says("Choose a payday after today");
     await page.reload(); await tap("Next"); await says("Step 2 of 2");
@@ -78,6 +92,7 @@ async function run(name, port, viewport, hasTouch) {
   await step("a receipt", async () => { await tap("Add a transfer receipt"); await popup("receipt"); await tap("Corner Hardware", dlg); await says("Is this right?", dlg); await popup("receipt", "-read"); await fill("What was it for?", "Paint"); await tap("Save it", dlg); await closed(); await says("Receipt saved", toast);
     const lies = await page.evaluate(() => { const [a, b] = [".toast span", ".comp"].map((q) => document.querySelector(q).getBoundingClientRect()); return a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right; });
     assert.equal(lies, false, "the short message lies over the input bar"); await says("Paint");
+    await says("over today"); assert.equal(await page.locator(".today .buddy.happy").count(), 0, "the purse smiles while the day is overspent");
     await page.getByRole("button", { name: /^Edit Paint/ }).last().click(); await popup("entry", "-receipt");
     const link = await page.getByRole("link", { name: "Open the receipt" }).getAttribute("href"), file = await page.evaluate(async (u) => { const r = await fetch(u); return [r.status, r.headers.get("content-type"), (await r.arrayBuffer()).byteLength]; }, link);
     assert.equal(file[0], 200); assert.match(file[1], /^image\//); assert.ok(file[2] > 1000, "the stored receipt opens"); await page.keyboard.press("Escape"); await closed(); });
@@ -96,7 +111,7 @@ async function run(name, port, viewport, hasTouch) {
     const no = (status, error, say) => page.route("**/api/note", (r) => r.fulfill({ status, json: { error, say } }));
     await no(429, "limit", "That’s all the talking for today."); await type("Tea 2"); await popup("limit"); await tap("Close", dlg); await closed(); await page.unroute("**/api/note");
     await context.setOffline(true); await says("You’re offline"); await inView(); if (shots) await page.screenshot({ path: `${shots}/${name}-page-offline.png` }); await type("Tea was 2"); await says("Kept on this device", toast); await context.setOffline(false); await says("Tea was 2"); await says("I wrote down what was waiting", toast);
-    await no(503, "ai-busy", "The AI is busy."); await type("Bread 2"); await says("Use the form for now."); await inView(); if (shots) await page.screenshot({ path: `${shots}/${name}-page-busy.png` }); await page.unroute("**/api/note");
+    await no(503, "ai-busy", "The AI is busy."); await type("Bread 2"); await says("Use the form for now."); assert.ok(await page.evaluate(() => { const real = document.querySelector(".toast"), t = real.cloneNode(); t.innerHTML = "<span>I wrote down what was waiting on this device.</span>"; real.after(t); const a = t.firstChild.getBoundingClientRect(), b = document.querySelector(".formy").getBoundingClientRect(); t.remove(); return a.bottom <= b.top || a.top >= b.bottom; }), "the short message lies over the form"); await inView(); if (shots) await page.screenshot({ path: `${shots}/${name}-page-busy.png` }); await page.unroute("**/api/note");
     await page.locator(".formy").getByLabel("What for").fill("Bread"); await page.locator(".formy").getByLabel("Amount").fill("2"); await tap("Write it down"); await says("Written down.", toast); await page.locator(".slip").getByText("Bread").waitFor();
   });
   await step("plan and trips", async () => {
