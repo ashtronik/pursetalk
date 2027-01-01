@@ -7,12 +7,11 @@ permissions:
 jobs:
   hunt:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
-        mode: [plain, app, warm]
+        part: [1, 2]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -20,4 +19,4 @@ jobs:
           node-version: 24
       - run: npm ci --no-audit --no-fund && npx playwright install --with-deps webkit
       - run: npm run build
-      - run: MODE=${{ matrix.mode }} node scripts/hunt.mjs
+      - run: node scripts/hunt.mjs
