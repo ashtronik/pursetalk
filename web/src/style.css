@@ -796,6 +796,10 @@ blockquote small{display:block}
 .mid .jar{width:70px}
 .f input,.f select,.tools input{border:1.5px solid #b4c6a6;border-radius:14px;background-color:#fafcf7}
 .f input:focus,.f select:focus{border-color:var(--act)}
+/* An iPhone's own date box adds its padding to our width and is blank when empty. The hint is for iPhones only: other browsers write their own. */
+.f input[type=date]{appearance:none;text-align:left}
+.f input[type=date]::-webkit-date-and-time-value{text-align:left}
+@supports (-webkit-touch-callout:none){.f input[type=date][data-empty]::before{content:"Choose a date";color:var(--mut)}}
 .dlg .opts .btn{flex:1 1 38%}
 .dlg .opts .btn.pri{flex-basis:100%;min-height:52px}
 .btn.txt{text-decoration:none}

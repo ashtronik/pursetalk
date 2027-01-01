@@ -45,7 +45,7 @@ export const thing = (name: ThingName) => <Thing name={name} />;
 
 export function Field({ label, ...input }: { label: string } & InputHTMLAttributes<HTMLInputElement>) {
   const id = useId();
-  return <label className="f" htmlFor={id}><span>{label}</span><input id={id} type="text" autoComplete="off" {...input} /></label>;
+  return <label className="f" htmlFor={id}><span>{label}</span><input id={id} type="text" autoComplete="off" data-empty={input.type === "date" && input.value === "" ? "" : undefined} {...input} /></label>;
 }
 export function MoneyField({ label, currency, ...input }: { label: string; currency: string } & InputHTMLAttributes<HTMLInputElement>) {
   const d = decimals(currency);

@@ -39,10 +39,20 @@ async function run(name, port, viewport, hasTouch) {
     await page.waitForTimeout(100); await dlg.evaluate((d) => Promise.all(d.getAnimations().map((a) => a.finished))); // it slides in from 14 px below; on a slow machine that takes longer than any fixed wait
     const box = await dlg.boundingBox(), inside = box.x >= -1 && box.y >= -1 && box.x + box.width <= viewport.width + 1 && box.y + box.height <= viewport.height + 1;
     assert.ok(inside, `${kind} is wholly on the screen`);
+    await dates();
     assert.ok(await dlg.evaluate((d) => d.contains(document.activeElement)), `${kind} has the focus`);
     assert.equal(await page.evaluate(() => [document.scrollingElement, document.querySelector(".app"), document.querySelector(".shell")].reduce((n, e) => n + e.scrollTop + e.scrollHeight - e.clientHeight, 0)), 0, "the frame itself can't be pushed out of place");
     assert.equal(await toast.innerText(), "", "no message lies over the pop-up");
     if (shots) { await page.screenshot({ path: `${shots}/${name}-${String(seen.size).padStart(2, "0")}-${kind}${tag}.png` }); }
+  };
+  /** An iPhone's own date box ignores our width and pokes out of its card (seen on a real one, Jan 1, 2027), and it shows nothing at all when empty. */
+  const dates = async () => {
+    for (const d of await page.locator("input[type=date]").all()) {
+      const got = await d.evaluate((e) => ({ look: getComputedStyle(e).appearance, width: e.offsetWidth, room: e.parentElement.clientWidth, empty: e.value === "", marked: e.hasAttribute("data-empty") }));
+      assert.equal(got.look, "none", "a date box has our look, not the phone's own");
+      assert.ok(got.width <= got.room, "a date box fits its card");
+      assert.equal(got.marked, got.empty, "an empty date box says so");
+    }
   };
   /** The conversation scrolls inside the page on a laptop, so its box to type in is always in view. */
   const inView = async () => { const box = await page.locator(".comp").boundingBox(); assert.ok(box && box.y > viewport.height / 2 && box.y + box.height <= viewport.height, `the box to type in is in view, not at ${box?.y}`); };
@@ -52,6 +62,8 @@ async function run(name, port, viewport, hasTouch) {
   if (safari) await step("drawing the pages once", () => firstDraw(name, site, viewport, hasTouch));
   await step("trying it from the front page", async () => {
     await page.goto(site); const ready = Date.now(); await link("Try it"); if (safari) console.log(`${name}: the first click took ${Date.now() - ready} ms`); await says("Step 1 of 2");
+    assert.equal(await page.locator("input[type=date]").count(), 1, "setup asks for one date"); await dates();
+    const payday = await page.getByLabel("Next payday").inputValue(); await page.getByLabel("Next payday").fill(""); await dates(); await page.getByLabel("Next payday").fill(payday);
     await page.getByLabel("In your account now").fill("abc"); await tap("Next"); await says("Add what is in your account now");
     await page.getByLabel("In your account now").fill("1912"); await page.getByLabel("Next payday").fill("2020-01-01"); await tap("Next"); await says("Choose a payday after today");
     await page.reload(); await tap("Next"); await says("Step 2 of 2");
