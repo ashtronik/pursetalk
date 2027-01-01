@@ -4,6 +4,7 @@
  *   DAY=2027-01-15 npm run preview       the same app on another day
  *   /practice/later?hours=15             moves its clock on, to see what tomorrow brings
  *   FRESH=1 npm run preview              every page load starts a new purse, so that one test never changes the next
+ *   SLOW=1500 npm run preview            every purse takes that many milliseconds to open, as on a slow line
  * A visitor without a purse who opens an inside page gets a demo purse first, so that every page can be opened directly.
  */
 import { mkdtempSync, rmSync } from "node:fs";
@@ -16,7 +17,7 @@ import { PATHS } from "../shared/paths.ts";
 import { sample } from "../shared/sample.ts";
 import { fake, json } from "../tests/fake.ts";
 
-const fresh = process.env["FRESH"] === "1", port = Number(process.env["PORT"] ?? 4173), day = process.env["DAY"], site = `http://localhost:${port}`, off: (() => void)[] = [];
+const fresh = process.env["FRESH"] === "1", slow = Number(process.env["SLOW"] ?? 0), port = Number(process.env["PORT"] ?? 4173), day = process.env["DAY"], site = `http://localhost:${port}`, off: (() => void)[] = [];
 let ahead = 0;
 const data = mkdtempSync(join(tmpdir(), "pursetalk-practice-")), start = day ? Date.parse(`${day}T09:00:00Z`) - Date.now() : 0, clock = () => Date.now() + ahead, today = new Date(Date.now() + start).toISOString().slice(0, 10);
 ahead = start;
@@ -51,6 +52,7 @@ const server = serve({
     if (url.pathname === "/practice/later") { ahead += Number(url.searchParams.get("hours")) * 3600_000; return new Response("ok"); }
     // Real signing in happens on another site; its own tests cover it.
     if (url.pathname === "/login") return new Response("<!doctype html><title>Sign in</title><h1>The sign-in page</h1>", { headers: { "content-type": "text/html" } });
+    if (slow && url.pathname === "/api/me") await new Promise((go) => setTimeout(go, slow));
     const page = request.method === "GET" && (PATHS as readonly string[]).includes(url.pathname);
     if (page && (fresh || !headers.has("cookie"))) {
       let cookie = "purse=; Max-Age=0; Path=/";
