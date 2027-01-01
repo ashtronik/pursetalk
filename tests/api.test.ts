@@ -297,3 +297,12 @@ test("a copy is made each day, and the files are where they should be", async (t
   await s.app.chores();
   assert.ok(list() >= 1);
 });
+
+test("one address can't use up the listening of everybody", async (t) => {
+  const s = await site(t), loud = await demo(s), quiet = await demo(s), sound = (b: typeof loud, n: number) => b.go("POST", `/api/voice?key=v${n}`, new Uint8Array(10), { "content-type": "audio/webm" });
+  s.f.on("/v1/listen", json({ metadata: { duration: 2 }, results: { channels: [{ alternatives: [{ transcript: "" }] }] } }));
+  for (let n = 0; n < 200; n++) assert.equal((await sound(loud, n)).body.error, "no-words");
+  assert.equal((await sound(loud, 200)).body.error, "voice-down");
+  assert.equal(s.f.calls("/v1/listen").length, 200);
+  assert.equal((await sound(quiet, 0)).body.error, "no-words");
+});

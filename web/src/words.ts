@@ -19,6 +19,11 @@ export function typed(minor: number, currency: string): string {
 /** Like `parse`, but an account can also hold nothing. */
 export const parseBalance = (text: string, currency: string): number | null => (/^\s*0+(?:\.0*)?\s*$/.test(text) ? 0 : parse(text, currency));
 
+interface Held { balance: number; currency: string }
+/** What Undo beside the balance puts back: the amount from before a correction. A new currency only changes the label, so the old number means nothing there. */
+export const balanceUndo = (undo: number | null, was: Held, now: Held): number | null =>
+  was.currency !== now.currency ? null : was.balance === now.balance ? undo : undo === now.balance ? null : was.balance;
+
 export const dayLabel = (day: string, today: string): string => (day === today ? "Today" : day === addDays(today, -1) ? "Yesterday" : shortDay(day));
 export const monthName = (day: string): string => new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" }).format(Date.parse(day + "T00:00:00Z"));
 export const dayCount = (n: number): string => `${n} ${n === 1 ? "day" : "days"}`;

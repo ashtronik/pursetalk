@@ -121,7 +121,7 @@ export function openApp({ data, web, config, clock = Date.now, ipHeader = "", ti
   const secure = config.appUrl.startsWith("https:"), NAME = secure ? "__Host-purse" : "purse", STATE = secure ? "__Host-signin" : "signin";
   const cookie = { httpOnly: true, secure, sameSite: "Lax", path: "/" } as const;
   const keepToken = (c: Context, token: string, demo: boolean) => setCookie(c, NAME, token, { ...cookie, maxAge: demo ? 24 * 3600 : 60 * 24 * 3600 });
-  const everything = new Rate(600, 60_000, clock), demos = new Rate(20, 24 * HOUR, clock), signIns = new Rate(60, HOUR, clock), talks = new Rate(150, 24 * HOUR, clock), clips = new Rate(400, 24 * HOUR, clock);
+  const everything = new Rate(600, 60_000, clock), demos = new Rate(20, 24 * HOUR, clock), signIns = new Rate(60, HOUR, clock), talks = new Rate(150, 24 * HOUR, clock), clips = new Rate(400, 24 * HOUR, clock), heard = new Rate(200, 24 * HOUR, clock);
   const address = (c: Context) => (ipHeader && c.req.header(ipHeader)) || (c.env ? (getConnInfo(c).remote.address ?? "") : "");
   const tooMany = () => new No(429, "too-many", "That was a lot at once. Please wait a little.");
 
@@ -146,9 +146,9 @@ export function openApp({ data, web, config, clock = Date.now, ipHeader = "", ti
   }
 
   const day = () => new Date(clock()).toISOString().slice(0, 10);
-  /** New speech costs money, so there is a limit for each address and one for everybody together. */
+  /** New speech costs money, and so does listening, so there is a limit for each address and one for everybody together. */
   const maySpeak = (c: Context) => () => clips.ok(address(c)) && meter.take(day(), "speech", SPEECH);
-  const mayListen = () => meter.take(day(), "listening", LISTENING);
+  const mayListen = (c: Context) => heard.ok(address(c)) && meter.take(day(), "listening", LISTENING);
 
   const app = new Hono();
   /** Whatever is in somebody's file, the browser gives it no rights. The first rule here has the last word. */
@@ -302,7 +302,7 @@ export function openApp({ data, web, config, clock = Date.now, ipHeader = "", ti
     if (!SOUNDS.test(type)) throw new No(415, "bad-sound", "This browser’s recordings can’t be read. Please type instead.");
     if (p.reply(key)) return c.json(state(p, s, meter));
     if (meter.used(...talkKey(p)) >= (p.user().demo ? TALKS.demo : TALKS.member)) spend(c, p);
-    if (!mayListen()) throw new Down("deepgram", "busy");
+    if (!mayListen(c)) throw new Down("deepgram", "busy");
     const { text, seconds } = await hear(config, new Uint8Array(await c.req.arrayBuffer()), type, p.names().bills.map((b) => b.name));
     if (seconds > LONGEST) throw new No(422, "too-long", "Please keep it under 45 seconds.");
     if (!text) throw new No(422, "no-words", "I didn’t hear any words. Try again, a little closer.");

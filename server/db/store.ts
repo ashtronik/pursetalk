@@ -1,8 +1,8 @@
 import { createHash, hkdfSync, randomBytes } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
-import { addDays, daysBetween, isDay, isZone, localDay, monthLater } from "../../shared/days.ts";
+import { addDays, daysBetween, isDay, isZone, localDay } from "../../shared/days.ts";
 import { decimals, format, isCurrency, LARGEST_MAJOR, relabel } from "../../shared/money.ts";
-import { billState, free, makeFlow, makePlan, type Flow, type Plan } from "../engine/plan.ts";
+import { billState, free, makeFlow, makePlan, paydayBefore, type Flow, type Plan } from "../engine/plan.ts";
 import type { Unclear } from "../ai/note.ts";
 import { decide, isWait, next, type Decision } from "../engine/request.ts";
 import { lock, unlock } from "../connectors/lock.ts";
@@ -183,7 +183,7 @@ export class Purse {
   /** The payday whose pay isn't written down yet. `later` is true for the rest of the day after "Not yet". */
   payQuestion(): { day: string; later: boolean } | null {
     const { payday, askPayday } = this.plan();
-    return askPayday ? { day: monthLater(payday, -1), later: this.user().payLater === this.today() } : null;
+    return askPayday ? { day: paydayBefore(this.user().payday, payday, 1), later: this.user().payLater === this.today() } : null;
   }
 
   /** "Not yet": the question comes back tomorrow. */
@@ -413,7 +413,7 @@ export class Purse {
   }
 
   pauseBill(key: string, id: number, paused: boolean): void {
-    this.once(key, ["pauseBill", id, paused], () => this.touch("bills", id, "paused = ?", paused ? 1 : 0));
+    this.once(key, ["pauseBill", id, paused], () => this.pause(id, paused));
   }
 
   worry(key: string, id: number): void {
@@ -421,18 +421,36 @@ export class Purse {
   }
 
   answerWorry(key: string, id: number, answer: "keep" | "pause" | "aside"): void {
-    this.once(key, ["answerWorry", id, answer], () => this.touch("bills", id, answer === "pause" ? "worried = 0, paused = 1" : "worried = 0"));
+    this.once(key, ["answerWorry", id, answer], () => {
+      this.touch("bills", id, "worried = 0");
+      if (answer === "pause") this.pause(id, true);
+    });
   }
 
   /** The answers of one subscription check-up, all together or not at all. */
   checkUp(key: string, pause: number[], keep: number[]): void {
     this.once(key, ["checkUp", pause, keep], () => {
       if (new Set([...pause, ...keep]).size !== pause.length + keep.length) throw bad("Choose Keep or Pause once for each.");
-      for (const [ids, paused] of [[pause, 1], [keep, 0]] as const) for (const id of ids) {
+      for (const [ids, paused] of [[pause, true], [keep, false]] as const) for (const id of ids) {
         if (this.bill(id).kind !== "sub") throw new Refused("not-found");
-        this.touch("bills", id, "worried = 0, paused = ?", paused);
+        this.touch("bills", id, "worried = 0");
+        this.pause(id, paused);
       }
     });
+  }
+
+  /** What came due during the pause is skipped for good; what was late before it is still owed. */
+  private pause(id: number, paused: boolean): void {
+    const m = this.money(), b = this.found(m.bills.find((x) => x.id === id));
+    if (b.paused === paused) return;
+    if (paused) this.touch("bills", id, "paused = 1, paused_on = ?", m.today);
+    else this.touch("bills", id, "paused = 0, paused_on = '', skips = ?", JSON.stringify([...(b.skips ?? []), ...billState(b, m.entries, m.today, m.payday).skips]));
+  }
+
+  /** True when a payment for this bill was written down after `at`, and still stands. */
+  paidSince(id: number, at: number): boolean {
+    const ids = new Set(this.history().filter((e) => e.billId === id && !e.deleted).map((e) => e.id));
+    return this.rows("SELECT id FROM entries WHERE user_id = :me AND created_at >= ?", at).some((r) => ids.has(r["id"] as number));
   }
 
   removeBill = (key: string, id: number): void => this.hide(key, "bills", id);
@@ -691,7 +709,7 @@ const inCurrency = (r: Row, column: string, currency: string): number => relabel
 
 const toBill = (b: Row, currency: string): Bill => ({
   id: b["id"] as number, name: b["name"] as string, amount: inCurrency(b, "amount", currency), firstDue: b["first_due"] as string, kind: b["kind"] as Bill["kind"],
-  paused: b["paused"] === 1, worried: b["worried"] === 1, was: b["was"] === null ? null : inCurrency(b, "was", currency),
+  paused: b["paused"] === 1, pausedOn: b["paused_on"] as string, skips: JSON.parse(b["skips"] as string) as string[], worried: b["worried"] === 1, was: b["was"] === null ? null : inCurrency(b, "was", currency),
 });
 
 const toRequest = (r: Row, currency: string): RequestRow => ({

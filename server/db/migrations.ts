@@ -134,4 +134,6 @@ CREATE TABLE reports (
   CHECK ((box_id IS NULL) <> (locked IS NULL)), UNIQUE (user_id, month)
 ) STRICT;
 `,
+  // A paused bill owes nothing for the dates that pass meanwhile.
+  `ALTER TABLE bills ADD COLUMN paused_on TEXT NOT NULL DEFAULT ''; ALTER TABLE bills ADD COLUMN skips TEXT NOT NULL DEFAULT '[]';`,
 ];

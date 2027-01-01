@@ -32,6 +32,10 @@ export interface Bill {
   firstDue: string;
   kind: "bill" | "sub";
   paused: boolean;
+  /** The day it was paused. Dates from then until it comes back are never owed. */
+  pausedOn?: string;
+  /** Dates that passed during earlier pauses. */
+  skips?: string[];
   worried: boolean;
   /** The lower price it had before, when it went up. */
   was: number | null;

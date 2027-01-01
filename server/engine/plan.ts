@@ -33,20 +33,29 @@ export const totals = (entries: Pick<Entry, "amount" | "bucket">[]) => ({
   in: sum(entries.filter((e) => e.bucket === "income"), (e) => e.amount),
 });
 
-/** A bill's unpaid dates up to the next payday, which is always after today. A date that has passed stays owed until a payment is written down for it. */
+/** A bill's unpaid dates up to the next payday, which is always after today. A date that has passed stays owed until a payment is written down for it, unless the bill was paused then. */
 export function billState(bill: Bill, entries: Entry[], today: string, payday: string) {
   const paid = new Set(entries.filter((e) => e.billId === bill.id).map((e) => e.billDue));
-  const owed: string[] = [];
+  for (const d of bill.skips ?? []) paid.add(d);
+  const since = bill.paused ? bill.pausedOn : undefined, owed: string[] = [], skips: string[] = [];
   let next = "";
   for (let n = 0; ; n++) {
     const due = monthLater(bill.firstDue, n), inPlan = due < payday;
-    if (!paid.has(due)) {
+    if (since && due >= since && due < today && !paid.has(due)) skips.push(due);
+    else if (!paid.has(due)) {
       next ||= due;
       if (inPlan) owed.push(due);
     }
     if (next && !inPlan) break;
   }
-  return { next, owed, late: owed.filter((d) => d < today), reserve: bill.paused ? 0 : owed.length * bill.amount };
+  return { next, owed, skips, late: owed.filter((d) => d < today), reserve: bill.paused ? 0 : owed.length * bill.amount };
+}
+
+/** The payday `n` months before `payday`. Counted from the one the person gave, so the 31st comes back after a short month. */
+export function paydayBefore(given: string, payday: string, n: number): string {
+  let at = 0;
+  while (monthLater(given, at) < payday) at++;
+  return monthLater(given, at - n);
 }
 
 function findPayday(m: Money): { payday: string; askPayday: boolean } {
@@ -86,7 +95,7 @@ export interface Flow {
 
 export function makeFlow(m: Money, p: Pick<Plan, "payday" | "askPayday">): Flow {
   const pays = m.entries.filter((e) => e.pay && e.day <= m.today).map((e) => e.day).sort();
-  const from = pays.at(-1) ?? monthLater(p.payday, p.askPayday ? -2 : -1), since = m.entries.filter((e) => e.day >= from), by = new Map<string, number>();
+  const from = pays.at(-1) ?? paydayBefore(m.payday, p.payday, p.askPayday ? 2 : 1), since = m.entries.filter((e) => e.day >= from), by = new Map<string, number>();
   for (const e of since) if (e.bucket !== "income") by.set(e.category, (by.get(e.category) ?? 0) + e.amount);
   const all = totals(since);
   return { from, in: since.filter((e) => e.bucket === "income"), received: all.in, out: all.out, categories: [...by].sort((a, b) => b[1] - a[1]) };
@@ -96,6 +105,9 @@ const perDay = (safe: number, days: number) => Math.max(0, Math.floor(safe / day
 
 /** The daily amount after taking this much out of the month. */
 export const dailyIfTaken = (p: Plan, amount: number): number => perDay(p.safe - amount, p.days);
+
+/** The daily amount from tomorrow on, with today's spending taken out. */
+export const dailyTomorrow = (p: Plan): number => perDay(p.safe - p.spentToday, Math.max(1, p.days - 1));
 
 /** Money that belongs to nothing yet: what can still be moved to savings without touching bills, savings or trips. */
 export const free = (p: Plan): number => Math.max(0, p.safe - p.spentToday);

@@ -36,9 +36,11 @@ export const DOES: Record<string, (p: Purse, key: string, b: Body) => void> = {
   "pay.later": (p, key) => p.askPayTomorrow(key),
   /** Yes or no to "Did you pay your bill X?". */
   confirm: (p, key, b) => {
-    const c = p.message(id(b["id"]))?.data.confirm;
+    const asked = p.message(id(b["id"])), c = asked?.data.confirm;
     if (!c) throw new Refused("not-found");
     if (b["yes"] !== true) return void p.keep(key, "", { lines: ["Okay, I didn’t write it down."] });
+    // It may have been marked paid on the Bills page in the meantime.
+    if (p.paidSince(c.billId, asked.at)) return void p.keep(key, "", { lines: ["That payment is already written down."] });
     const entry = p.payBill(`${key}.pay`, c.billId, { amount: c.amount, day: c.day });
     p.keep(key, "", { lines: ["Written down.", dailyLine(p.plan(), p.user().currency)], entries: [entry] });
   },

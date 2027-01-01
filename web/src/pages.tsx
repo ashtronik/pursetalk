@@ -7,7 +7,7 @@ import { Buddy, Icon, Jar, Leaf, Ring, Road, Thing, type IconName } from "./art.
 import { go, Link } from "./nav.tsx";
 import { Blank, Btn, cls, Entry, Field, IconBtn, LinkBtn, Meter, MoneyField, Pick, Sec, SignIn, Switch, thing, Today, useMood } from "./parts.tsx";
 import { newDraft, serverNow, useApp, useNow, usePurse, zone } from "./purse.tsx";
-import { comesOn, COUNTRIES, CURRENCIES, dayCount, dayLabel, dayTotal, greeting, iconOf, isLong, isLongName, keptLine, monthName, NOT_SAID, parseBalance, payTitle, spentLine, topCategories, waitWords, wasDue } from "./words.ts";
+import { balanceUndo, comesOn, COUNTRIES, CURRENCIES, dayCount, dayLabel, dayTotal, greeting, iconOf, isLong, isLongName, keptLine, monthName, NOT_SAID, parseBalance, payTitle, spentLine, topCategories, waitWords, wasDue } from "./words.ts";
 import { WAITS } from "../../server/engine/request.ts";
 
 // Outside
@@ -211,11 +211,11 @@ export function Activity() {
 }
 
 export function Settings() {
-  const { act, open, tap, note, leave } = useApp(), s = usePurse(), u = s.user, [payday, setPayday] = useState(s.plan.payday), [undo, setUndo] = useState<number | null>(null), balance = useRef(s.plan.balance);
+  const { act, open, tap, note, leave } = useApp(), s = usePurse(), u = s.user, [payday, setPayday] = useState(s.plan.payday), [undo, setUndo] = useState<number | null>(null), held = useRef({ balance: s.plan.balance, currency: u.currency });
   const save = (to: object, said = "Saved.") => tap(async () => { await act("settings", to); note(said); });
   useEffect(() => setPayday(s.plan.payday), [s.plan.payday]);
   // Undo after "Correct my balance" puts the amount back that was here before.
-  useEffect(() => { const was = balance.current; balance.current = s.plan.balance; if (was !== s.plan.balance) setUndo((old) => (old === s.plan.balance ? null : was)); }, [s.plan.balance]);
+  useEffect(() => { const was = held.current, now = { balance: s.plan.balance, currency: u.currency }; held.current = now; setUndo((old) => balanceUndo(old, was, now)); }, [s.plan.balance, u.currency]);
   const pickPayday = (day: string) => {
     setPayday(day);
     if (day > s.today && daysBetween(s.today, day) <= 366 && day !== s.plan.payday) void save({ payday: day }, "Saved. Your daily amount is updated.");
